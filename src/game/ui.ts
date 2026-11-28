@@ -2,6 +2,7 @@ import { CONFIG } from '../config/config'
 import { STORY } from '../config/story'
 import { UI_TEXT } from '../config/ui-text'
 import type { InputMethod } from './controls'
+import type { CoinState } from './puzzles'
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -37,6 +38,20 @@ export class Ui {
   private readonly eyelid: HTMLElement
   private readonly pause: HTMLElement
   private readonly fatal: HTMLElement
+  private readonly keySlots: HTMLElement[]
+  private readonly message: HTMLElement
+  private readonly clueBanner: HTMLElement
+  private readonly gauge: HTMLElement
+  private readonly fadeEl: HTMLElement
+  private readonly letterEl: HTMLElement
+  private readonly bellArrow: HTMLElement
+  private readonly ringEl: HTMLElement
+  private messageToken = 0
+  private clueToken = 0
+  private letterTimers: number[] = []
+  private letterOpenFlag = false
+  private letterOnClose: (() => void) | null = null
+  private coinTap: ((slot: number) => void) | null = null
   private subtitleToken = 0
   private locationToken = 0
   private toastToken = 0
@@ -68,9 +83,16 @@ export class Ui {
         <div id="prompt"></div>
         <div id="subtitle"></div>
         <div id="toast"></div>
+        <div id="message"></div>
+        <div id="clue-banner"></div>
+        <div id="gauge" class="hidden"><div class="gauge-title">${UI_TEXT.gaugeTitle}</div><div class="gauge-track"><div class="gauge-zone"></div><div class="gauge-mark"></div></div><div class="gauge-pips"></div><div class="gauge-hint"></div></div>
+        <div id="bell-arrow" class="hidden"><div class="bell-arrow-shape"></div><div class="bell-arrow-label">${UI_TEXT.hudBellArrow}</div></div>
         <div id="act-card"></div>
         <div id="location"></div>
       </div>
+      <div id="bell-ring"></div>
+      <div id="fade"></div>
+      <div id="letter" class="overlay hidden"><div class="parchment"><div class="letter-lines"></div><div class="letter-close"></div></div></div>
       <div id="title" class="overlay hidden"></div>
       <div id="prologue" class="overlay hidden"></div>
       <div id="pause" class="overlay hidden">
@@ -96,6 +118,25 @@ export class Ui {
     this.staminaBox = q('#stamina-box')
     this.goldText = q('#gold-text')
     this.slots = Array.from(root.querySelectorAll<HTMLElement>('.coin-slot'))
+    this.keySlots = Array.from(root.querySelectorAll<HTMLElement>('.key-slot'))
+    this.message = q('#message')
+    this.clueBanner = q('#clue-banner')
+    this.gauge = q('#gauge')
+    this.fadeEl = q('#fade')
+    this.letterEl = q('#letter')
+    this.bellArrow = q('#bell-arrow')
+    this.ringEl = q('#bell-ring')
+    this.slots.forEach(el => {
+      el.addEventListener('pointerdown', e => {
+        e.stopPropagation()
+        this.coinTap?.(Number(el.dataset.slot))
+      })
+      el.insertAdjacentHTML('beforeend', `<span class="coin-name"></span><span class="coin-secs"></span>`)
+    })
+    this.letterEl.addEventListener('pointerdown', e => {
+      e.stopPropagation()
+      if (e.pointerType === 'touch' || document.body.dataset.input === 'touch' || (e.target as HTMLElement).closest('.letter-close')) this.closeLetter()
+    })
     this.vignette = q('#vignette')
     this.eyelid = q('#eyelid')
     this.pause = q('#pause')
@@ -284,6 +325,149 @@ export class Ui {
     void s.offsetWidth
     s.classList.add('shake')
     this.showToast(UI_TEXT.slotLocked)
+  }
+
+  /** Keys: `owned` keys show in their colour; keys already `used` on a lock are shown spent. */
+  setKeys(owned: readonly boolean[], used: readonly boolean[]): void {
+    this.keySlots.forEach((el, i) => {
+      el.classList.toggle('owned', !!owned[i])
+      el.classList.toggle('used', !!used[i])
+    })
+  }
+
+  /** Tapping a HUD coin slot (touch) calls this. */
+  onCoinTap(fn: (slot: number) => void): void {
+    this.coinTap = fn
+  }
+
+  /** One of the five coin slots: unowned, ready, active (with the seconds left) or cooling down. */
+  setCoinSlot(n: number, state: CoinState, fraction: number, seconds: number, colour: string): void {
+    const el = this.slots[n - 1]
+    if (!el) return
+    if (el.dataset.state !== state) {
+      el.dataset.state = state
+      const name = el.querySelector<HTMLElement>('.coin-name')!
+      name.textContent = state === 'unowned' ? '' : (UI_TEXT.coinLabels[n - 1] ?? '')
+    }
+    el.style.setProperty('--c', colour)
+    el.style.setProperty('--f', fraction.toFixed(3))
+    const secs = el.querySelector<HTMLElement>('.coin-secs')!
+    const txt = state === 'active' || state === 'cooldown' ? String(Math.ceil(seconds)) : state === 'ready' ? UI_TEXT.coinReady : ''
+    if (secs.textContent !== txt) secs.textContent = txt
+  }
+
+  /** Special Elite line in the middle of the view (locked gates, notes). */
+  showMessage(text: string, ms = 2600): void {
+    const token = ++this.messageToken
+    this.message.textContent = text
+    this.message.classList.add('show')
+    setTimeout(() => {
+      if (token === this.messageToken) this.message.classList.remove('show')
+    }, ms)
+  }
+
+  /** The "Clue restored" banner. */
+  showClue(text: string, ms = 4200): void {
+    const token = ++this.clueToken
+    this.clueBanner.textContent = text
+    this.clueBanner.classList.remove('show')
+    void this.clueBanner.offsetWidth
+    this.clueBanner.classList.add('show')
+    setTimeout(() => {
+      if (token === this.clueToken) this.clueBanner.classList.remove('show')
+    }, ms)
+  }
+
+  // ---- chain gauge ---------------------------------------------------------------------------
+  showGauge(on: boolean, hint = ''): void {
+    this.gauge.classList.toggle('hidden', !on)
+    if (on) this.gauge.querySelector<HTMLElement>('.gauge-hint')!.textContent = hint
+  }
+
+  setGauge(marker: number, centre: number, halfWidth: number, pulls: number, needed: number): void {
+    const track = this.gauge
+    track.style.setProperty('--m', `${(marker * 100).toFixed(2)}%`)
+    track.style.setProperty('--zl', `${((centre - halfWidth) * 100).toFixed(2)}%`)
+    track.style.setProperty('--zw', `${(halfWidth * 200).toFixed(2)}%`)
+    const pips = track.querySelector<HTMLElement>('.gauge-pips')!
+    if (pips.childElementCount !== needed) pips.innerHTML = '<i></i>'.repeat(needed)
+    Array.from(pips.children).forEach((c, i) => c.classList.toggle('on', i < pulls))
+  }
+
+  // ---- fade ----------------------------------------------------------------------------------
+  /** Fades the whole screen to black (or back) over `seconds`; resolves when done. */
+  fade(toBlack: boolean, seconds = 0.5): Promise<void> {
+    this.fadeEl.style.transition = `opacity ${seconds}s ease`
+    this.fadeEl.style.opacity = toBlack ? '1' : '0'
+    return new Promise(res => setTimeout(res, seconds * 1000))
+  }
+
+  // ---- the letter ----------------------------------------------------------------------------
+  get letterOpen(): boolean {
+    return this.letterOpenFlag
+  }
+
+  /** The parchment overlay: lines fade in one by one. `onClose` runs once when it is dismissed. */
+  openLetter(lines: readonly string[], lineSeconds: number, blankSeconds: number, method: InputMethod, onClose: () => void): void {
+    this.closeLetterNow()
+    this.letterOpenFlag = true
+    this.letterOnClose = onClose
+    this.letterEl.classList.remove('hidden')
+    const box = this.letterEl.querySelector<HTMLElement>('.letter-lines')!
+    box.innerHTML = ''
+    const closeEl = this.letterEl.querySelector<HTMLElement>('.letter-close')!
+    closeEl.textContent = method === 'touch' ? UI_TEXT.letterCloseTouch : UI_TEXT.letterClose
+    closeEl.classList.remove('show')
+    let t = 250
+    for (const text of lines) {
+      const p = document.createElement('p')
+      p.textContent = text
+      if (!text) p.className = 'gap'
+      box.appendChild(p)
+      this.letterTimers.push(window.setTimeout(() => p.classList.add('show'), t))
+      t += (text ? lineSeconds : blankSeconds) * 1000
+    }
+    this.letterTimers.push(window.setTimeout(() => closeEl.classList.add('show'), Math.min(t, 2500)))
+  }
+
+  private closeLetterNow(): void {
+    for (const id of this.letterTimers) clearTimeout(id)
+    this.letterTimers = []
+    this.letterOpenFlag = false
+    this.letterEl.classList.add('hidden')
+  }
+
+  /** Dismisses the letter and fires its callback once. */
+  closeLetter(): void {
+    if (!this.letterOpenFlag) return
+    const cb = this.letterOnClose
+    this.letterOnClose = null
+    this.closeLetterNow()
+    cb?.()
+  }
+
+  // ---- Hollow Iron ---------------------------------------------------------------------------
+  /** A silent ring that spreads from the screen centre. */
+  bellRing(): void {
+    this.ringEl.classList.remove('go')
+    void this.ringEl.offsetWidth
+    this.ringEl.classList.add('go')
+  }
+
+  /** Arrow at the screen edge pointing to the church; `angle` is radians clockwise from straight ahead. */
+  setBellArrow(angle: number | null, metres = 0): void {
+    if (angle === null) {
+      this.bellArrow.classList.add('hidden')
+      return
+    }
+    this.bellArrow.classList.remove('hidden')
+    this.bellArrow.style.setProperty('--a', `${angle}rad`)
+    this.bellArrow.querySelector<HTMLElement>('.bell-arrow-label')!.textContent = `${UI_TEXT.hudBellArrow} ${Math.round(metres)}m`
+  }
+
+  /** A faint tint at the edge of the view while a coin power is running ('' = none). */
+  setPower(id: string): void {
+    document.body.dataset.power = id
   }
 
   showToast(text: string, ms = 1800): void {

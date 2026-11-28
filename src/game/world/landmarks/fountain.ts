@@ -1,6 +1,10 @@
 import * as THREE from 'three'
 import { CONFIG } from '../../../config/config'
-import { Batch, boxG, coneG, cylG, flickerMaterial, paint, type BuildCtx, type MatKey } from '../kit'
+import { Gate, type GateLeaf } from '../gates'
+import { fountain as fountainLayout, fountainSpots } from '../layout'
+import { makeCoinMesh, makeGoldMesh, makeKeyMesh } from '../pickups'
+import { STORY } from '../../../config/story'
+import { Batch, addFence, boxG, coneG, cylG, flickerMaterial, ironGateLeaf, paint, type BuildCtx, type MatKey } from '../kit'
 import { makeCobbleTexture } from '../textures'
 
 /**
@@ -108,9 +112,62 @@ export function buildFountain(ctx: BuildCtx, mats: Record<MatKey, THREE.Material
 
   ctx.colliders.addCircle(L.x, L.z, 4.35)
 
+  // ---- Phase 2: the plaza gate. An iron ring fence with ONE gate facing the bridge.
+  const RR = fountainLayout.ringRadius
+  const gA = fountainLayout.gateAngle
+  const half = fountainLayout.gateHalf
+  const gapAng = Math.asin(half / RR)
+  const ringPts: Array<{ x: number; z: number }> = []
+  const a0 = gA + gapAng
+  const a1 = gA + Math.PI * 2 - gapAng
+  const nSeg = Math.ceil((a1 - a0) / 0.13)
+  for (let i = 0; i <= nSeg; i++) {
+    const a = a0 + ((a1 - a0) * i) / nSeg
+    ringPts.push({ x: Math.cos(a) * RR, z: Math.sin(a) * RR })
+  }
+  const fenceB = new Batch()
+  addFence(fenceB, ctx, ringPts, L, 'iron', 1.9)
+  const u = { x: Math.cos(gA), z: Math.sin(gA) }
+  const tng = { x: -Math.sin(gA), z: Math.cos(gA) }
+  const gc = { x: u.x * RR, z: u.z * RR }
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+  for (const side of [-1, 1]) {
+    const hx = gc.x + tng.x * half * side
+    const hz = gc.z + tng.z * half * side
+    // stone post at each side of the gate
+    fenceB.add('stone', boxG(0.8, 2.6, 0.8, 0x4a4c52, { dark: 0.45, moss: 0.3, seed: side + 50 }), hx + tng.x * side * 0.4, 0, hz + tng.z * side * 0.4, Math.atan2(-tng.z, tng.x))
+    fenceB.add('stone', coneG(0.46, 0.6, 0x3a3c42, 4, { seed: 5 }), hx + tng.x * side * 0.4, 2.6, hz + tng.z * side * 0.4, Math.PI / 4)
+    ctx.colliders.addCircle(L.x + hx + tng.x * side * 0.4, L.z + hz + tng.z * side * 0.4, 0.5)
+  }
+  const ringGroup = fenceB.build(mats)
+  const leaves: GateLeaf[] = []
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group()
+    pivot.position.set(gc.x + tng.x * half * side, 0, gc.z + tng.z * half * side)
+    pivot.add(ironGateLeaf(mats, half - 0.04, 1.9))
+    ringGroup.add(pivot)
+    const closed = Math.atan2(tng.z * side, -tng.x * side) // along -side * tangent
+    const openRaw = Math.atan2(u.z, -u.x) // inward, toward the statue (-u)
+    leaves.push({ pivot, closed, open: closed + wrap(openRaw - closed) })
+  }
+  const blockSeg = ctx.colliders.addSegment(L.x + gc.x - tng.x * half, L.z + gc.z - tng.z * half, L.x + gc.x + tng.x * half, L.z + gc.z + tng.z * half, 0.3)
+  ctx.rig.gates.fountain_gate = new Gate('fountain_gate', leaves, blockSeg ? [blockSeg] : [], L.x + gc.x, L.z + gc.z)
+  ringGroup.position.set(L.x, gy, L.z)
+  // ---- Phase 2 pickups: three gold coins in the water, the iron key at the statue's feet, the Ember coin on the rim
+  fountainSpots.gold.forEach((g, i) => {
+    ctx.rig.addPickup({ id: `pickup_gold_${i}`, kind: 'gold', item: 'gold', x: g.x, z: g.z, y: gy + 0.95, radius: 3.3, group: makeGoldMesh(1.5), prompt: STORY.pickups.goldTaken })
+  })
+  ctx.rig.addPickup({
+    id: 'pickup_iron_key', kind: 'key', item: 'iron_key', x: fountainSpots.ironKey.x, z: fountainSpots.ironKey.z, y: gy + 1.08, radius: 3.6,
+    group: makeKeyMesh('iron_key', 1.3), prompt: 'Take the key at the statue\'s feet',
+  })
+  ctx.rig.addPickup({
+    id: 'pickup_coin_ember', kind: 'coin', item: 'coin_ember', x: fountainSpots.ember.x, z: fountainSpots.ember.z, y: gy + 1.32, radius: 3,
+    group: makeCoinMesh('coin_ember', 1.4), prompt: 'Take the coin from the rim',
+  })
   const out = new THREE.Group()
   out.name = 'fountain'
-  out.add(group, plaza, postGroup)
+  out.add(group, plaza, postGroup, ringGroup)
   return out
 }
 

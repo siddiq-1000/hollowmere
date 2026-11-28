@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { CONFIG } from '../config/config'
 import { STORY } from '../config/story'
-import { UI_TEXT } from '../config/ui-text'
 import { clamp, smoothstep } from '../core/util'
 import { GameLoop } from '../engine/loop'
 import { AudioEngine } from './audio'
@@ -10,6 +9,8 @@ import { Flashlight } from './flashlight'
 import { Interactions } from './items'
 import { MapScreen } from './map'
 import { Player, type MoveIntent } from './player'
+import { Quest } from './quest'
+import { CameraShake } from './shake'
 import { Ui } from './ui'
 import { createWorld, type World } from './world/world'
 import { landmarkRegionAt, waterProximity } from './world/terrain'
@@ -33,6 +34,9 @@ export class Game {
   readonly audio = new AudioEngine()
   readonly map: MapScreen
   readonly interactions = new Interactions()
+  readonly shake = new CameraShake()
+  /** Keys, gates, coins, clues, puzzles (Phase 2). */
+  readonly quest: Quest
   readonly loop: GameLoop
   state: GameState = 'title'
   paused = false
@@ -80,7 +84,18 @@ export class Game {
     this.controls = new Controls(canvas, uiRoot)
     this.controls.enabled = false
     this.map = new MapScreen(uiRoot)
-    this.registerPlaceholders()
+    this.quest = new Quest({
+      ui: this.ui,
+      audio: this.audio,
+      world: this.world,
+      player: this.player,
+      interactions: this.interactions,
+      map: this.map,
+      shake: this.shake,
+      method: () => this.frame?.method ?? 'keyboard',
+      teleported: () => this.snapPrev(),
+    })
+    this.ui.onCoinTap(n => this.quest.pressSlot(n))
 
     this.loop = new GameLoop({
       beforeFrame: dt => this.beforeFrame(dt),
@@ -169,6 +184,7 @@ export class Game {
   pause(): void {
     if (this.paused || !this.canPause) return
     this.paused = true
+    this.quest.cancelChain()
     this.pausedAt = performance.now()
     this.loop.paused = true
     this.audio.setPaused(true)
@@ -193,6 +209,13 @@ export class Game {
   }
   private readonly onLockChange = (): void => {
     const locked = document.pointerLockElement === this.canvas
+    // Esc while the letter is open only closes the letter; it does not pause.
+    if (this.wasLocked && !locked && this.ui.letterOpen) {
+      this.ui.closeLetter()
+      this.pausedAt = performance.now()
+      this.wasLocked = locked
+      return
+    }
     if (this.wasLocked && !locked && this.canPause && !this.paused) this.pause()
     this.wasLocked = locked
   }
@@ -208,40 +231,15 @@ export class Game {
     this.camera.updateProjectionMatrix()
   }
 
-  // ---- placeholder interactables (Phase 1) ---------------------------------------------------
-  /**
-   * Phase 1 has no keys or puzzles, but E and the "Press E" prompt must exist. These four doors and
-   * the boat post take the prompt and answer with a knock. Phase 2 replaces them.
-   */
-  private registerPlaceholders(): void {
-    const A = this.world.anchors
-    const spots: Array<[string, { x: number; z: number }]> = [
-      ['church-door', A.church.door],
-      ['house-door', A.house.door],
-      ['crypt-door', A.graveyard.cryptDoor],
-      ['boat-post', A.lake.post],
-    ]
-    for (const [id, p] of spots) {
-      this.interactions.register({
-        id,
-        x: p.x,
-        z: p.z,
-        radius: 2.6,
-        prompt: () => this.ui.promptFor(this.frame?.method ?? 'keyboard'),
-        onUse: () => {
-          this.audio.knock()
-          this.ui.showToast(UI_TEXT.nothingHappens)
-        },
-      })
-    }
-  }
-
   // ---- per-frame input -----------------------------------------------------------------------
   private beforeFrame(dt: number): void {
     const f = (this.frame = this.controls.poll(dt))
     this.ui.setInputMethod(f.method)
     const now = performance.now()
-    if (f.pause && this.canPause && now - this.pausedAt > 250) {
+    if (f.pause && this.ui.letterOpen) {
+      this.ui.closeLetter()
+      this.pausedAt = now
+    } else if (f.pause && this.canPause && now - this.pausedAt > 250) {
       if (this.paused) this.resume()
       else this.pause()
     }
@@ -249,15 +247,18 @@ export class Game {
       this.intent = IDLE
       return
     }
-    this.intent = f.move
+    const frozen = this.quest.busy || this.ui.letterOpen
+    this.intent = frozen ? IDLE : f.move
     const p = this.player
-    p.yaw += f.lookYaw
-    p.pitch = clamp(p.pitch + f.lookPitch, -CONFIG.player.pitchLimit, CONFIG.player.pitchLimit)
-    if (f.map) this.map.toggle()
+    if (!frozen) {
+      p.yaw += f.lookYaw
+      p.pitch = clamp(p.pitch + f.lookPitch, -CONFIG.player.pitchLimit, CONFIG.player.pitchLimit)
+    }
+    if (f.map && !this.ui.letterOpen) this.map.toggle()
     else if (f.anyPress && this.map.isOpen && f.skip) this.map.close()
     if (f.flashlight) this.audio.flashlightClick(this.flashlight.toggle())
-    if (f.interact) this.interactions.use()
-    if (f.coinSlot) this.ui.pressSlot(f.coinSlot)
+    if (f.interact && this.state === 'playing' && !this.quest.handleInteract()) this.interactions.use()
+    if (f.coinSlot && this.state === 'playing') this.quest.pressSlot(f.coinSlot)
   }
 
   // ---- fixed step ----------------------------------------------------------------------------
@@ -266,7 +267,11 @@ export class Game {
     if (this.canPause) this.player.update(dt, this.controls.enabled ? this.intent : IDLE)
     this.cur = { x: this.player.x, z: this.player.z, eye: this.player.eyeY + this.player.bobY }
     const s = this.player.step
-    if (s) this.audio.footstep(s.surface, s.running)
+    if (s) {
+      this.audio.footstep(s.surface, s.running)
+      // old boards: a groan under some steps (Whispering Wind hushes it inside the audio engine)
+      if (s.surface === 'wood' && Math.random() < CONFIG.quest.creakChancePerStep) this.audio.floorCreak()
+    }
   }
 
   private snapPrev(): void {
@@ -298,7 +303,7 @@ export class Game {
       roll += Math.sin(this.introT * 2.1) * 0.05 * (1 - e)
     }
     c.position.set(a.x + (b.x - a.x) * alpha, eye, a.z + (b.z - a.z) * alpha)
-    c.rotation.set(pitch, p.yaw, roll)
+    c.rotation.set(pitch + this.shake.pitch, p.yaw + this.shake.yaw, roll + this.shake.roll)
   }
 
   // ---- render --------------------------------------------------------------------------------
@@ -306,6 +311,8 @@ export class Game {
     if (!this.paused) {
       this.time += dt
       this.tickIntro(dt)
+      if (this.state === 'playing') this.quest.update(dt)
+      this.shake.update(dt, this.state === 'playing' ? Math.max(this.lastHeartbeat, this.player.exhausted ? 0.5 : 0) : 0)
       this.placeCamera(alpha)
       this.world.update(this.time, dt, this.camera.position)
       this.flashlight.update(dt, this.camera)
@@ -348,9 +355,9 @@ export class Game {
     const idle = 0.12 + 0.08 * Math.sin(this.time * 0.9)
     this.ui.setVignette(0.42 + (1 - p.stamina) * 0.25 + (b.low && b.on ? 0.1 : 0), idle + fear * beat * 0.9)
     // which interactable (if any) is in reach
-    if (this.state === 'playing') {
+    if (this.state === 'playing' && !this.quest.busy && !this.ui.letterOpen) {
       const fw = p.forward
-      this.interactions.update({ x: p.x, z: p.z, fx: fw.x, fz: fw.z })
+      this.interactions.update({ x: p.x, z: p.z, fx: fw.x, fz: fw.z }, p.zone?.id ?? 'world')
       this.ui.setPrompt(this.interactions.prompt())
     } else {
       this.ui.setPrompt(null)
@@ -384,6 +391,7 @@ export class Game {
       gust: this.world.gust,
       heartbeat: this.lastHeartbeat,
       breath: this.lastBreath,
+      indoors: this.quest.indoors,
     })
   }
 
@@ -408,6 +416,14 @@ export class Game {
       this.renderer.setSize(window.innerWidth, window.innerHeight, false)
       this.flashlight.setShadowSize(next < 1.25 ? 512 : CONFIG.flashlight.shadowMapSize)
     }
+  }
+
+  /**
+   * How visible the player's light makes them to the Caretaker (Phase 3 reads this): 1 while the
+   * flashlight is on, 0 in the dark. The Coin of Gleaming Ember parts the fog without adding any.
+   */
+  get lightExposure(): number {
+    return this.flashlight.battery.on ? 1 : 0
   }
 
   get pixelRatio(): number {

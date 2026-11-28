@@ -3,9 +3,12 @@
  * boxes (walls, fences, parapets) stored in a spatial hash. The player is a circle that is
  * pushed out of whatever it overlaps.
  */
-export type Circle = { kind: 'circle'; x: number; z: number; r: number }
-export type OBox = { kind: 'box'; x: number; z: number; hx: number; hz: number; cos: number; sin: number }
+export type Circle = { kind: 'circle'; x: number; z: number; r: number; active: boolean }
+export type OBox = { kind: 'box'; x: number; z: number; hx: number; hz: number; cos: number; sin: number; active: boolean }
 export type Collider = Circle | OBox
+
+/** Returned by every add: flip `active` to open or close a gate without rebuilding the grid. */
+export type ColliderHandle = Collider
 
 const CELL = 8
 
@@ -17,7 +20,7 @@ export class Colliders {
     return (cx + 512) * 1024 + (cz + 512)
   }
 
-  private insert(c: Collider, minX: number, minZ: number, maxX: number, maxZ: number): void {
+  private insert(c: Collider, minX: number, minZ: number, maxX: number, maxZ: number): Collider {
     const x0 = Math.floor(minX / CELL)
     const x1 = Math.floor(maxX / CELL)
     const z0 = Math.floor(minZ / CELL)
@@ -31,28 +34,29 @@ export class Colliders {
       }
     }
     this.count++
+    return c
   }
 
-  addCircle(x: number, z: number, r: number): void {
-    this.insert({ kind: 'circle', x, z, r }, x - r, z - r, x + r, z + r)
+  addCircle(x: number, z: number, r: number): ColliderHandle {
+    return this.insert({ kind: 'circle', x, z, r, active: true }, x - r, z - r, x + r, z + r)
   }
 
   /** Box centred at (x, z) with half extents hx (local X) and hz (local Z), rotated by `angle` about Y. */
-  addBox(x: number, z: number, hx: number, hz: number, angle = 0): void {
+  addBox(x: number, z: number, hx: number, hz: number, angle = 0): ColliderHandle {
     const cos = Math.cos(angle)
     const sin = Math.sin(angle)
     const ex = Math.abs(cos) * hx + Math.abs(sin) * hz
     const ez = Math.abs(sin) * hx + Math.abs(cos) * hz
-    this.insert({ kind: 'box', x, z, hx, hz, cos, sin }, x - ex, z - ez, x + ex, z + ez)
+    return this.insert({ kind: 'box', x, z, hx, hz, cos, sin, active: true }, x - ex, z - ez, x + ex, z + ez)
   }
 
   /** A thin wall between two points (fences, rails). */
-  addSegment(x0: number, z0: number, x1: number, z1: number, thickness = 0.3): void {
+  addSegment(x0: number, z0: number, x1: number, z1: number, thickness = 0.3): ColliderHandle | null {
     const dx = x1 - x0
     const dz = z1 - z0
     const len = Math.hypot(dx, dz)
-    if (len < 1e-4) return
-    this.addBox((x0 + x1) / 2, (z0 + z1) / 2, len / 2, thickness / 2, Math.atan2(-dz, dx))
+    if (len < 1e-4) return null
+    return this.addBox((x0 + x1) / 2, (z0 + z1) / 2, len / 2, thickness / 2, Math.atan2(-dz, dx))
   }
 
   /** Push a circle of radius `r` at (x, z) out of every collider it overlaps. */
@@ -70,6 +74,7 @@ export class Colliders {
           const list = this.grid.get(this.key(cx, cz))
           if (!list) continue
           for (const c of list) {
+            if (!c.active) continue
             if (c.kind === 'circle') {
               const dx = x - c.x
               const dz = z - c.z

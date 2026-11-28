@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { CONFIG } from '../../../config/config'
+import { Gate, type GateLeaf } from '../gates'
 import { Batch, addFence, boxG, coneG, cylG, flickerMaterial, gableG, type BuildCtx, type MatKey } from '../kit'
 
 /**
@@ -57,17 +58,39 @@ export function buildChurch(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>)
 
   // Facade: arched double door, steps, rose window
   b.add('stone', boxG(3.8, 4.8, 0.5, 0x3b3d44, { dark: 0.3 }), 0, 0.9, zFront + 0.12)
-  b.add('wood', boxG(2.9, 3.3, 0.3, 0x24180f, { dark: 0.3, noise: 0.22, seed: 31 }), 0, 0.9, zFront + 0.3)
+  // The doorway: a black void with a thin line of firelight under the doors (the cue from outside)
   b.add('wood', cylG(1.45, 1.45, 0.3, 0x24180f, 14, { dark: 0.1, noise: 0.22, seed: 32 }), 0, 4.2, zFront + 0.3, 0, Math.PI / 2)
-  b.add('iron', boxG(2.9, 0.12, 0.08, 0x17191d), 0, 1.9, zFront + 0.48)
-  b.add('iron', boxG(2.9, 0.12, 0.08, 0x17191d), 0, 3.3, zFront + 0.48)
-  b.add('iron', boxG(0.1, 4.6, 0.08, 0x17191d), 0, 0.9, zFront + 0.48) // seam between the leaves
+  b.add('iron', boxG(0.1, 0.1, 0.4, 0x17191d), 0, 0.9, zFront + 0.3) // threshold sill
   // Three worn steps rising to the door
   for (let i = 0; i < 3; i++) {
     b.add('stone', boxG(5 - i * 0.6, 0.3 * (i + 1), 1.2, 0x44464d, { dark: 0.3, moss: 0.2, seed: i }), 0, 0, zFront + 1.7 - i * 0.55)
   }
 
   const group = b.build(mats)
+  // Church doors: two outward-swinging leaves (Phase 2: the bell key). A gap under them shows firelight.
+  const leafBottom = 1.02
+  const doorLeaf = (side: number): GateLeaf => {
+    const lb = new Batch()
+    const w = 1.45
+    const x0 = side < 0 ? 0 : -w
+    lb.add('wood', boxG(w, 3.2, 0.3, 0x24180f, { dark: 0.3, noise: 0.22, seed: 31 + side }), x0 + w / 2, 0, 0)
+    lb.add('iron', boxG(w, 0.12, 0.08, 0x17191d), x0 + w / 2, 0.9, 0.18)
+    lb.add('iron', boxG(w, 0.12, 0.08, 0x17191d), x0 + w / 2, 2.3, 0.18)
+    lb.add('iron', boxG(0.07, 3.0, 0.08, 0x17191d), side < 0 ? w - 0.05 : -w + 0.05, 0.1, 0.18)
+    const pivot = new THREE.Group()
+    pivot.add(lb.build(mats))
+    pivot.position.set(side * 1.45, leafBottom, zFront + 0.3)
+    group.add(pivot)
+    return { pivot, closed: 0, open: side < 0 ? -Math.PI / 2 : Math.PI / 2 }
+  }
+  const churchLeaves: GateLeaf[] = [doorLeaf(-1), doorLeaf(1)]
+  const voidPanel = new THREE.Mesh(new THREE.BoxGeometry(2.9, 3.3, 0.03), new THREE.MeshBasicMaterial({ color: 0x000000 }))
+  voidPanel.position.set(0, 0.9 + 1.65, zFront + 0.385)
+  group.add(voidPanel)
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.07, 0.05), flickerMaterial(ctx, 0xffa545, 2.4, 1.1, 13))
+  strip.position.set(0, 0.96, zFront + 0.42)
+  group.add(strip)
+  ctx.rig.gates.church_doors = new Gate('church_doors', churchLeaves, [], L.x, L.z + zFront + 0.6)
 
   // Glowing lancet windows (flicker) on both sides, chancel and facade rose
   const glowA = flickerMaterial(ctx, 0xffb04a, 1.15, 0.5, 7)
@@ -92,7 +115,11 @@ export function buildChurch(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>)
       addLancet(side * (NW / 2 + 0.05), 4.8, z + 2.3, side * (Math.PI / 2), k++ % 2 ? glowA : glowB)
     }
   }
-  addLancet(0, 4.5, zBack - 4.72, Math.PI, glowA)
+  // north chancel: the confessional window, curtained from inside; only a flickering slit shows below it
+  addLancet(0, 4.5, zBack - 4.72, Math.PI, flickerMaterial(ctx, 0xff9a3a, 1.5, 1.0, 17))
+  const curtain = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.9, 0.12), new THREE.MeshStandardMaterial({ color: 0x120608, roughness: 1 }))
+  curtain.position.set(0, 5.1, zBack - 4.84)
+  windows.add(curtain)
   // facade: two flanking lancets and a rose window above the door
   addLancet(-4.1, 4.2, zFront + 0.06, 0, glowB)
   addLancet(4.1, 4.2, zFront + 0.06, 0, glowA)

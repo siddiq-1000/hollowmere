@@ -20,6 +20,20 @@ export type MoveIntent = {
   run: boolean
 }
 
+/**
+ * A sealed pocket the player can be placed in (cellar, crypt, the hollow under the bridge arch).
+ * While a zone is set the world ground, world limits and deep water are ignored.
+ */
+export type Zone = {
+  id: string
+  colliders: Colliders
+  floorY: number
+  surface: Surface
+  /** Keeps (x, z) inside the zone. */
+  clamp(x: number, z: number): { x: number; z: number }
+  /** Eye height above the zone floor (defaults to the standing eye height). */
+  eye?: number
+}
 export type StepEvent = { surface: Surface; running: boolean }
 
 const P = CONFIG.player
@@ -52,6 +66,10 @@ export class Player {
   bobX = 0
   /** Radius within which the player can be heard (0 when standing still). Phase 3 reads this. */
   noiseRadius = 0
+  /** Multiplier on `noiseRadius` (the Still Water coin lowers it near water). */
+  noiseMultiplier = 1
+  /** Pocket the player is currently in, or null for the open village. */
+  zone: Zone | null = null
   /** Set to the step that just landed during the last `update`, otherwise null. */
   step: StepEvent | null = null
   private stride = 0
@@ -65,17 +83,24 @@ export class Player {
     this.eyeY = this.groundEye
   }
 
+  private floor(x: number, z: number): number {
+    return this.zone ? this.zone.floorY : this.world.groundY(x, z)
+  }
+  private get eyeHeight(): number {
+    return this.zone?.eye ?? W.eyeHeight
+  }
   get forward(): { x: number; z: number } {
     return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) }
   }
 
   /** Teleport (retry, scripted moments). */
-  place(x: number, z: number, yaw = this.yaw): void {
+  place(x: number, z: number, yaw = this.yaw, zone: Zone | null = null): void {
+    this.zone = zone
     this.x = x
     this.z = z
     this.yaw = yaw
     this.vx = this.vz = 0
-    this.groundEye = this.world.groundY(x, z) + W.eyeHeight
+    this.groundEye = this.floor(x, z) + this.eyeHeight
     this.eyeY = this.groundEye
   }
 
@@ -89,7 +114,7 @@ export class Player {
       my /= mag
     }
     const wantsMove = mag > 0.05
-    this.surface = surfaceAt(this.x, this.z)
+    this.surface = this.zone ? this.zone.surface : surfaceAt(this.x, this.z)
     const wading = this.surface === 'water'
 
     // Stamina: running drains it over `runStaminaSeconds`; resting refills over `staminaRecoverySeconds`.
@@ -124,7 +149,7 @@ export class Player {
     const startZ = this.z
     const nx = this.x + this.vx * dt
     const nz = this.z + this.vz * dt
-    const ok = (x: number, z: number) => !this.world.isDeepWater(x, z)
+    const ok = (x: number, z: number) => !!this.zone || !this.world.isDeepWater(x, z)
     let px = this.x
     let pz = this.z
     if (ok(nx, nz)) {
@@ -139,9 +164,15 @@ export class Player {
     } else {
       this.vx = this.vz = 0
     }
-    px = clamp(px, -this.world.limits.x, this.world.limits.x)
-    pz = clamp(pz, -this.world.limits.z, this.world.limits.z)
-    const r = this.world.colliders.resolve(px, pz, P.radius)
+    if (this.zone) {
+      const c = this.zone.clamp(px, pz)
+      px = c.x
+      pz = c.z
+    } else {
+      px = clamp(px, -this.world.limits.x, this.world.limits.x)
+      pz = clamp(pz, -this.world.limits.z, this.world.limits.z)
+    }
+    const r = (this.zone ? this.zone.colliders : this.world.colliders).resolve(px, pz, P.radius)
     if (ok(r.x, r.z)) {
       px = r.x
       pz = r.z
@@ -153,7 +184,7 @@ export class Player {
     this.moving = this.speed > 0.4
 
     // Eye height: follow the ground smoothly (bridge hump, banks), then add the head bob
-    const ground = this.world.groundY(this.x, this.z) + W.eyeHeight - (wading ? 0.12 : 0)
+    const ground = this.floor(this.x, this.z) + this.eyeHeight - (wading ? 0.12 : 0)
     this.groundEye += (ground - this.groundEye) * Math.min(1, 14 * dt)
     const stride = this.running ? P.strideRun : P.strideWalk
     if (this.moving) {
@@ -176,6 +207,6 @@ export class Player {
 
     // Noise: what the Caretaker will be able to hear (Phase 3)
     const loud = wading ? 1.35 : 1
-    this.noiseRadius = !this.moving ? 0 : (this.running ? CONFIG.audio.runHearRadius : CONFIG.audio.walkHearRadius) * loud
+    this.noiseRadius = !this.moving ? 0 : (this.running ? CONFIG.audio.runHearRadius : CONFIG.audio.walkHearRadius) * loud * this.noiseMultiplier
   }
 }

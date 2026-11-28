@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import { CONFIG } from '../../../config/config'
 import { mulberry32 } from '../../../core/util'
+import { Gate, type GateLeaf } from '../gates'
 import { Batch, addFence, boxG, coneG, cylG, gableG, type BuildCtx, type MatKey } from '../kit'
 
 const L = CONFIG.landmarks.graveyard
 const FX = 16 // half width of the fenced yard (x)
 const FZ = 14 // half depth (z)
-const GATE = 1.8 // half width of the open west gate
+const GATE = 1.8 // half width of the west gate (closed and locked until the cemetery key is used)
 const ROW_Z = [-11.5, -8, -4.5, 6, 9.5, 2.5] // local rows; the path to the crypt runs along z = 0
 const COL_X = [-12, -8.4, -4.8, -1.2, 2.4, 6]
 
@@ -115,17 +116,32 @@ export function buildGraveyard(ctx: BuildCtx, mats: Record<MatKey, THREE.Materia
     fence.add('stone', coneG(0.5, 0.7, 0x3c3e44, 4, { seed: 3 }), -FX, 2.98, side * (GATE + 0.45), Math.PI / 4)
     ctx.colliders.addCircle(L.x - FX, L.z + side * (GATE + 0.45), 0.55)
   }
-  // The gate leaves stand open, swung inward along the fence line
-  for (const side of [-1, 1]) {
-    const len = GATE - 0.15
-    const z = side * (GATE - 0.12)
-    fence.add('iron', boxG(len, 0.1, 0.06, 0x1a1c20), -FX + 0.5 + len / 2, 0.3, z)
-    fence.add('iron', boxG(len, 0.1, 0.06, 0x1a1c20), -FX + 0.5 + len / 2, 1.7, z)
-    for (let i = 0; i < 7; i++) fence.add('iron', boxG(0.05, 1.8, 0.05, 0x1a1c20), -FX + 0.6 + i * (len / 7), 0.1, z)
-  }
   const fenceGroup = fence.build(mats)
   fenceGroup.position.set(L.x, gy, L.z)
   out.add(fenceGroup)
+  // The gate: two iron leaves hinged on the posts, closed and locked (Phase 2: the cemetery key)
+  const leafGeo = (len: number): THREE.Group => {
+    const lb = new Batch()
+    lb.add('iron', boxG(len, 0.1, 0.06, 0x1a1c20), len / 2, 0.3, 0)
+    lb.add('iron', boxG(len, 0.1, 0.06, 0x1a1c20), len / 2, 1.7, 0)
+    lb.add('iron', boxG(0.07, 1.9, 0.07, 0x1a1c20), 0.04, 0.15, 0)
+    lb.add('iron', boxG(0.07, 1.9, 0.07, 0x1a1c20), len - 0.04, 0.15, 0)
+    for (let i = 1; i < 7; i++) {
+      lb.add('iron', boxG(0.05, 1.8, 0.05, 0x1a1c20), (i * len) / 7, 0.1, 0)
+      lb.add('iron', coneG(0.045, 0.16, 0x1a1c20, 4), (i * len) / 7, 1.9, 0)
+    }
+    return lb.build(mats)
+  }
+  const gateLeaves: GateLeaf[] = []
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group()
+    pivot.position.set(-FX, 0, side * GATE)
+    pivot.add(leafGeo(GATE))
+    fenceGroup.add(pivot)
+    gateLeaves.push({ pivot, closed: side * (Math.PI / 2), open: 0 })
+  }
+  const gateBlock = ctx.colliders.addSegment(L.x - FX, L.z - GATE, L.x - FX, L.z + GATE, 0.3)
+  ctx.rig.gates.graveyard_gate = new Gate('graveyard_gate', gateLeaves, gateBlock ? [gateBlock] : [], L.x - FX, L.z)
 
   // Crypt at the east end, door facing west onto the path
   const crypt = new Batch()
@@ -136,8 +152,6 @@ export function buildGraveyard(ctx: BuildCtx, mats: Record<MatKey, THREE.Materia
   // door recess, lintel, columns
   const dx = cx - 2.4 - 0.1
   crypt.add('iron', boxG(0.2, 2.5, 1.9, 0x0b0c0e, { noise: 0.2, seed: 34 }), dx, 0.5, 0)
-  for (let i = 0; i < 7; i++) crypt.add('iron', boxG(0.07, 2.4, 0.07, 0x15171b), dx - 0.1, 0.55, -0.85 + i * 0.285)
-  crypt.add('iron', boxG(0.07, 0.1, 1.9, 0x15171b), dx - 0.1, 1.7, 0)
   for (const side of [-1, 1]) {
     crypt.add('stone', cylG(0.28, 0.32, 3.2, 0x66686e, 8, { dark: 0.5, seed: 35 }), cx - 2.75, 0.6, side * 1.3)
   }
@@ -149,6 +163,18 @@ export function buildGraveyard(ctx: BuildCtx, mats: Record<MatKey, THREE.Materia
   const cryptGroup = crypt.build(mats)
   cryptGroup.position.set(L.x, gy, L.z)
   out.add(cryptGroup)
+  // The crypt's iron door: a barred leaf hinged on the north side, swings outward onto the steps.
+  // No key: it simply opens (the puzzle is inside).
+  const door = new THREE.Group()
+  const doorBatch = new Batch()
+  for (let i = 0; i < 7; i++) doorBatch.add('iron', boxG(0.07, 2.4, 0.07, 0x15171b), 0, 0.05, 0.1 + i * 0.285)
+  doorBatch.add('iron', boxG(0.07, 0.1, 1.9, 0x15171b), 0, 1.7, 0.95)
+  doorBatch.add('iron', boxG(0.07, 0.1, 1.9, 0x15171b), 0, 0.4, 0.95)
+  door.add(doorBatch.build(mats))
+  door.position.set(dx - 0.1, 0.5, -0.95)
+  cryptGroup.add(door)
+  // closed: leaf spans +z from the hinge; open: swung out to the west (-x)
+  ctx.rig.gates.crypt_door = new Gate('crypt_door', [{ pivot: door, closed: 0, open: -Math.PI / 2 }], [], L.x + dx - 0.1, L.z)
   ctx.colliders.addBox(L.x + cx, L.z, 3.0, 2.9)
   ctx.colliders.addBox(L.x + cx - 3.4, L.z, 1.0, 1.7) // steps
 

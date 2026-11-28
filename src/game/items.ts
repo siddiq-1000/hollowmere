@@ -13,6 +13,8 @@ export type Interactable = {
   radius?: number
   /** Text for the prompt, e.g. STORY.hud.interactPrompt or a locked-gate message. */
   prompt: () => string
+  /** Which place it works in: 'world' (default) or a pocket id such as 'cellar'. */
+  zone?: string
   /** Hidden or disabled interactables return false. */
   available?: () => boolean
   onUse: () => void
@@ -39,10 +41,11 @@ export class Interactions {
   }
 
   /** Pick the closest available item that is in range and roughly in front of the player. */
-  update(at: Facing): Interactable | null {
+  update(at: Facing, zone = 'world'): Interactable | null {
     let best: Interactable | null = null
     let bestScore = Infinity
     for (const it of this.list.values()) {
+      if ((it.zone ?? 'world') !== zone) continue
       if (it.available && !it.available()) continue
       const dx = it.x - at.x
       const dz = it.z - at.z

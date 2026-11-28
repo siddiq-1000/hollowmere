@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { valueNoise } from '../../core/util'
 import type { Colliders } from './collision'
+import type { Rig } from './rig'
 
 /** Everything a landmark builder needs from the world. */
 export type BuildCtx = {
@@ -14,6 +15,8 @@ export type BuildCtx = {
   animators: Array<(t: number, dt: number) => void>
   heightAt: (x: number, z: number) => number
   rng: () => number
+  /** Phase 2: gates, pickups and clue visuals register here for the quest layer. */
+  rig: Rig
 }
 
 export type Flicker = { mat: THREE.MeshStandardMaterial; base: number; amount: number; speed: number; phase: number }
@@ -224,4 +227,20 @@ export function addFence(
     }
     ctx.colliders.addSegment(origin.x + a.x, origin.z + a.z, origin.x + b.x, origin.z + b.z, 0.35)
   }
+}
+
+/** A barred iron gate leaf of length `len` along local +X, hinged at the origin. */
+export function ironGateLeaf(mats: Record<MatKey, THREE.Material>, len: number, height = 1.9): THREE.Group {
+  const lb = new Batch()
+  const c = 0x1a1c20
+  lb.add('iron', boxG(len, 0.1, 0.06, c), len / 2, 0.3, 0)
+  lb.add('iron', boxG(len, 0.1, 0.06, c), len / 2, height - 0.2, 0)
+  lb.add('iron', boxG(0.07, height, 0.07, c), 0.04, 0.05, 0)
+  lb.add('iron', boxG(0.07, height, 0.07, c), len - 0.04, 0.05, 0)
+  const n = Math.max(3, Math.round(len / 0.26))
+  for (let i = 1; i < n; i++) {
+    lb.add('iron', boxG(0.045, height - 0.1, 0.045, c), (i * len) / n, 0.05, 0)
+    lb.add('iron', coneG(0.045, 0.16, c, 4), (i * len) / n, height - 0.05, 0)
+  }
+  return lb.build(mats)
 }

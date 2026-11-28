@@ -46,6 +46,8 @@ export class AudioEngine {
   private breathLevel = 0
   private ringT = 0
   private masterVolume = 1
+  /** Coin powers: Water hushes wet steps, Air mutes breath and floor creaks. Set by the quest layer. */
+  mods = { water: false, waterNear: 0, air: false, waterStep: 0.12, reedStep: 0.4 }
   muted = false
   private pausedFlag = false
   unlocked = false
@@ -321,7 +323,8 @@ export class AudioEngine {
     }
     this.breathLevel = lerp(this.breathLevel, s.breath, 1 - Math.exp(-4 * dt))
     this.breath.lfo.frequency.setTargetAtTime(lerp(0.7, 1.6, this.breathLevel), now, 0.3)
-    const bg = 0.35 * this.breathLevel
+    const bg = 0.35 * this.breathLevel * (this.mods.air ? 0.04 : 1)
+    this.mods.waterNear = s.waterNear
     this.breath.gain.gain.setTargetAtTime(bg, now, 0.2)
     this.breath.lfoGain.gain.setTargetAtTime(bg, now, 0.2)
 
@@ -332,7 +335,9 @@ export class AudioEngine {
       const r = this.rnd()
       if (r < 0.38) this.owl()
       else if (r < 0.62) this.crow()
-      else if (r < 0.88) this.creak()
+      else if (r < 0.88) {
+        if (!this.mods.air) this.creak()
+      }
       else this.snap()
     }
   }
@@ -387,7 +392,11 @@ export class AudioEngine {
     const ctx = this.ctx
     if (!ctx || ctx.state !== 'running') return
     const t = ctx.currentTime + 0.005
-    const v = S.footstepGain * (running ? 1.0 : 0.62) * (0.85 + this.rnd() * 0.3)
+    let v = S.footstepGain * (running ? 1.0 : 0.62) * (0.85 + this.rnd() * 0.3)
+    if (this.mods.water) {
+      if (surface === 'water') v *= this.mods.waterStep
+      else if (this.mods.waterNear > 0.3 && (surface === 'grass' || surface === 'gravel')) v *= this.mods.reedStep
+    }
     const dest = this.out((this.rnd() - 0.5) * 0.2)
     const j = 0.88 + this.rnd() * 0.25
     switch (surface) {
@@ -405,6 +414,11 @@ export class AudioEngine {
         this.thump(t, 150 * j, 70, 0.11, 0.55 * v, dest)
         this.burst(t + 0.05, 0.22, 0.12 * v, 'bandpass', 900, 3, dest, 0.01) // a touch of room
         break
+      case 'wood':
+        this.burst(t, 0.06, 0.5 * v, 'bandpass', 700 * j, 1.8, dest, 0.002)
+        this.thump(t, 190 * j, 85, 0.12, 0.62 * v, dest)
+        this.burst(t + 0.03, 0.2, 0.14 * v, 'bandpass', 420, 4, dest, 0.01)
+        break
       case 'water':
         this.burst(t, 0.3, 0.55 * v * 1.25, 'lowpass', 1500 * j, 0.6, dest, 0.02)
         this.burst(t + 0.02, 0.18, 0.4 * v, 'highpass', 2600, 0.8, dest, 0.01)
@@ -412,6 +426,200 @@ export class AudioEngine {
         this.thump(t + 0.09, 480, 240, 0.1, 0.18 * v, dest)
         break
     }
+  }
+
+  // ---- Phase 2 cues ------------------------------------------------------------------------
+
+  private live(): AudioContext | null {
+    const ctx = this.ctx
+    return ctx && ctx.state === 'running' ? ctx : null
+  }
+
+  /** Iron latch: a sharp click, then the long groan of a heavy hinge. */
+  gateOpen(heavy = true): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 3200)
+    this.burst(t, 0.035, 0.7, 'highpass', 2200, 0.9, dest, 0.001)
+    this.thump(t, 420, 130, 0.07, 0.5, dest)
+    this.burst(t + 0.09, 0.03, 0.5, 'bandpass', 1500, 2, dest, 0.001)
+    // the hinge: a sawtooth that wanders, chopped by a fast tremolo
+    const dur = heavy ? 1.5 : 1.0
+    const t1 = t + 0.16
+    const o = ctx.createOscillator()
+    o.type = 'sawtooth'
+    const f0 = heavy ? 70 : 110
+    o.frequency.setValueAtTime(f0, t1)
+    o.frequency.linearRampToValueAtTime(f0 * 1.9, t1 + dur * 0.55)
+    o.frequency.linearRampToValueAtTime(f0 * 1.3, t1 + dur)
+    const am = ctx.createOscillator()
+    am.frequency.value = 23
+    const amg = ctx.createGain()
+    amg.gain.value = 0.45
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.value = 700
+    bp.Q.value = 7
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t1)
+    g.gain.linearRampToValueAtTime(0.16, t1 + dur * 0.3)
+    g.gain.exponentialRampToValueAtTime(0.0001, t1 + dur)
+    am.connect(amg).connect(g.gain)
+    o.connect(bp).connect(g).connect(dest)
+    o.start(t1)
+    am.start(t1)
+    o.stop(t1 + dur + 0.1)
+    am.stop(t1 + dur + 0.1)
+  }
+
+  /** Short, dry rattle of a lock that will not give. */
+  lockedRattle(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.005
+    const dest = this.out(0, 3000)
+    for (let i = 0; i < 3; i++) {
+      this.burst(t + i * 0.07, 0.03, 0.5, 'bandpass', 1700 + i * 300, 3, dest, 0.001)
+      this.thump(t + i * 0.07, 260, 110, 0.05, 0.3, dest)
+    }
+  }
+
+  /** A single floorboard groan (house). Muted by Whispering Wind. */
+  floorCreak(): void {
+    if (this.mods.air || !this.live()) return
+    this.creak()
+  }
+
+  /** Metal and a little glass: a key taken. */
+  keyChime(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 9000)
+    this.burst(t, 0.03, 0.4, 'highpass', 3000, 0.8, dest, 0.001)
+    ;[1568, 2349, 3136].forEach((f, i) => this.tone(f, t + i * 0.06, 0.9, 0.12 - i * 0.025, dest))
+  }
+
+  /** A brighter, longer shimmer for an elemental coin. */
+  coinChime(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 10000)
+    ;[523, 784, 1047, 1568].forEach((f, i) => this.tone(f, t + i * 0.09, 1.6, 0.15 - i * 0.02, dest))
+  }
+
+  /** Gold: two quick ticks of metal. */
+  goldClink(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 9000)
+    this.tone(2637, t, 0.35, 0.12, dest)
+    this.tone(3520, t + 0.07, 0.45, 0.1, dest)
+    this.burst(t, 0.02, 0.3, 'highpass', 4000, 0.8, dest, 0.001)
+  }
+
+  /** One pure bell strike; the crypt puzzle passes the pitch. */
+  bellTone(freq: number, volume = 1): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 6000)
+    this.thump(t, 140, 60, 0.08, 0.3 * volume, dest)
+    ;[1, 2.01, 2.76, 4.07].forEach((m, i) => this.tone(freq * m, t, 2.6 / (1 + i * 0.7), (0.3 / (1 + i * 1.3)) * volume, dest))
+  }
+
+  private tone(freq: number, t0: number, dur: number, peak: number, dest: AudioNode): void {
+    const ctx = this.ctx!
+    const o = ctx.createOscillator()
+    o.type = 'sine'
+    o.frequency.value = freq
+    const g = ctx.createGain()
+    this.env(g, t0, 0.004, peak, dur)
+    o.connect(g).connect(dest)
+    o.start(t0)
+    o.stop(t0 + dur + 0.05)
+  }
+
+  /** The lid of the chest: wood groan then a dull thud. */
+  chestLid(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    this.gateOpen(false)
+    this.thump(ctx.currentTime + 1.0, 120, 50, 0.15, 0.5, this.out(0, 900))
+  }
+
+  /** Dry paper. */
+  pageRustle(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0.1, 9000)
+    for (let i = 0; i < 5; i++) this.burst(t + i * 0.06, 0.07, 0.22, 'bandpass', 3800 + this.rnd() * 2500, 1.5, dest, 0.01)
+  }
+
+  /** The ground trembles: low rumble with grit. `strength` 0..1. */
+  tremor(strength = 1, seconds = 2.2): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.02
+    const dest = this.out(0, 400)
+    const o = ctx.createOscillator()
+    o.type = 'sawtooth'
+    o.frequency.setValueAtTime(34, t)
+    o.frequency.linearRampToValueAtTime(26, t + seconds)
+    const g = ctx.createGain()
+    this.env(g, t, 0.35, 0.5 * strength, seconds)
+    o.connect(g).connect(dest)
+    o.start(t)
+    o.stop(t + seconds + 0.4)
+    this.burst(t, seconds, 0.25 * strength, 'lowpass', 220, 0.8, dest, 0.3)
+  }
+
+  /** Stone sliding against stone (the niche, the slab). */
+  stoneSlide(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    this.burst(t, 1.5, 0.35, 'lowpass', 500, 0.8, this.out(0, 700), 0.15)
+    this.thump(t + 1.4, 90, 40, 0.2, 0.5, this.out(0, 500))
+  }
+
+  /** The chain being hauled: iron links dragging. */
+  chainHaul(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 5000)
+    for (let i = 0; i < 7; i++) {
+      this.burst(t + i * 0.1, 0.05, 0.4, 'bandpass', 2300 + this.rnd() * 1500, 3, dest, 0.001)
+      this.thump(t + i * 0.1, 300 + this.rnd() * 100, 140, 0.04, 0.2, dest)
+    }
+  }
+
+  chainSlip(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 5000)
+    this.burst(t, 0.5, 0.45, 'bandpass', 3000, 1.5, dest, 0.01)
+    this.thump(t + 0.35, 90, 45, 0.15, 0.4, this.out(0, 600))
+  }
+
+  /** A soft, flat tap: the coin is not ready. */
+  deny(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    this.thump(ctx.currentTime, 200, 90, 0.08, 0.2, this.out(0, 800))
+  }
+
+  /** The coin is ready again: one quiet high note. */
+  coinReady(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    this.tone(1319, ctx.currentTime + 0.01, 0.7, 0.07, this.out(0, 9000))
   }
 
   flashlightClick(on: boolean): void {

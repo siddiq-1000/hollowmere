@@ -1,5 +1,9 @@
 import * as THREE from 'three'
 import { CONFIG } from '../../../config/config'
+import { Gate } from '../gates'
+import { bridge as bridgeLayout, bridgePoint } from '../layout'
+import { makeCoinMesh, makeKeyMesh } from '../pickups'
+import { STORY } from '../../../config/story'
 import { Batch, boxG, cylG, flickerMaterial, paint, type BuildCtx, type MatKey } from '../kit'
 import { bridgeSpec, deckHeight } from '../terrain'
 
@@ -140,17 +144,59 @@ export function buildBridge(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>)
     group.add(pivot)
     leaves.push(pivot)
   }
+  // Closed and locked: the rusted chain key (Phase 2). A collider spans the deck while the leaves are shut.
   const closedAngle = (side: number) => (side < 0 ? -Math.PI / 2 : Math.PI / 2)
+  const p0 = bridgePoint(gs, -hw)
+  const p1 = bridgePoint(gs, hw)
+  const blocker = ctx.colliders.addSegment(p0.x, p0.z, p1.x, p1.z, 0.4)
+  const gateObj = new Gate(
+    'bridge_gate',
+    leaves.map((pivot, i) => ({ pivot, closed: closedAngle(i === 0 ? -1 : 1), open: 0 })),
+    blocker ? [blocker] : [],
+    bridgeLayout.gate.x,
+    bridgeLayout.gate.z,
+  )
+  ctx.rig.gates.bridge_gate = gateObj
   const gate: BridgeGate = {
     leaves,
-    position: { x: bridgeSpec.cx + bridgeSpec.ax * gs, z: bridgeSpec.cz + bridgeSpec.az * gs },
+    position: { x: bridgeLayout.gate.x, z: bridgeLayout.gate.z },
     setOpen(open: boolean) {
-      leaves[0]!.rotation.y = open ? 0 : closedAngle(-1)
-      leaves[1]!.rotation.y = open ? 0 : closedAngle(1)
+      gateObj.setOpen(open, true)
     },
   }
-  gate.setOpen(true)
-
+  gate.setOpen(false)
+  // Rope: tied to a ring bolt on the deck, over the parapet and down to the hollow under the arch
+  {
+    const rb = new Batch()
+    const ry = deckHeight(2.4)
+    rb.add('iron', boxG(0.28, 0.1, 0.28, 0x1c1e22), 2.4, ry, hw - 0.35)
+    rb.add('iron', cylG(0.09, 0.09, 0.06, 0x24272c, 8), 2.4, ry + 0.1, hw - 0.35)
+    const g2 = rb.build(mats)
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0x6d5b3c, roughness: 1 })
+    const seg = (ax: number, ay: number, az: number, bx2: number, by: number, bz: number): THREE.Mesh => {
+      const len = Math.hypot(bx2 - ax, by - ay, bz - az)
+      const m2 = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 6), ropeMat)
+      m2.position.set((ax + bx2) / 2, (ay + by) / 2, (az + bz) / 2)
+      m2.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(bx2 - ax, by - ay, bz - az).normalize())
+      return m2
+    }
+    const topY = deckHeight(2.4) + 0.98
+    g2.add(seg(2.4, ry + 0.12, hw - 0.35, 2.4, topY, hw + B.parapetWidth * 0.3))
+    g2.add(seg(2.4, topY, hw + B.parapetWidth * 0.3, 2.4, topY - 0.05, hw + B.parapetWidth + 0.06))
+    g2.add(seg(2.4, topY - 0.05, hw + B.parapetWidth + 0.06, 2.4, 0.5, hw + B.parapetWidth + 0.1))
+    group.add(g2)
+  }
+  // Hidden on the shelf: the brass key and the Coin of Ash & Stone (reachable only by the rope)
+  const hk = bridgePoint(2.4, -0.55)
+  const hc = bridgePoint(2.4, 0.55)
+  ctx.rig.addPickup({
+    id: 'pickup_brass_key', kind: 'key', item: 'brass_key', x: hk.x, z: hk.z, y: 0.55, radius: 1.8, zone: 'hollow',
+    group: makeKeyMesh('brass_key', 1.2), prompt: STORY.lakePuzzle.keyPrompt.replace('chain', 'shelf'),
+  })
+  ctx.rig.addPickup({
+    id: 'pickup_coin_earth', kind: 'coin', item: 'coin_earth', x: hc.x, z: hc.z, y: 0.5, radius: 1.8, zone: 'hollow',
+    group: makeCoinMesh('coin_earth', 1.4), prompt: STORY.lakePuzzle.coinPrompt.replace('from the boat', 'from the shelf'),
+  })
   group.position.set(bridgeSpec.cx, 0, bridgeSpec.cz)
   group.rotation.y = -bridgeSpec.angle
   group.name = 'bridge'

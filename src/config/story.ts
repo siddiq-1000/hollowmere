@@ -264,4 +264,77 @@ export const STORY = {
       retryLabel: "Retry",
     },
   },
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 2 ADDITIONS. Everything above this line is the master-prompt STORY.
+  // ───────────────────────────────────────────────────────────────────────────
+  /** Environmental clues. `coin` repairs it; `result` is the text shown with hud.clueRepairedTemplate. */
+  clues: [
+    { id: "shore_markings", coin: "coin_water", place: "Lake", result: "drowned markings show the path from the lake to the bridge." },
+    { id: "bridge_runes", coin: "coin_earth", place: "Bridge", result: "the bridge rune stone is whole and points to the fountain." },
+    { id: "fountain_slab", coin: "coin_earth", place: "Fountain", result: "the cracked slab is mended and points to the graveyard." },
+    { id: "fountain_arrow", coin: "coin_ember", place: "Fountain", result: "Elias's arrow, scratched in stone, points to the haunted house." },
+    { id: "house_page", coin: "coin_air", place: "Haunted house", result: "The Confessor's door has two sides." },
+    { id: "house_seam", coin: "coin_air", place: "Haunted house", result: "a hidden seam in the wall, drawn like a confessional door." },
+    { id: "church_resonance", coin: "coin_bell", place: "Church", result: "the church gate hums, and the route home is aligned on the map." },
+  ],
+
+  pickups: {
+    keyTaken: "Taken: the {keyName} key.",
+    coinTaken: "Taken: {coinName}. Press [{slot}] to use it.",
+    goldTaken: "Gold coin.",
+    goldTakenMany: "Gold coins x{count}.",
+    bottleTaken: "A glass bottle with a rolled letter inside.",
+    gateOpened: "The {gate} opens.",
+  },
+
+  gates: {
+    bridge_gate: { name: "bridge gate", prompt: "Open the bridge gate" },
+    fountain_gate: { name: "plaza gate", prompt: "Open the plaza gate" },
+    house_door: { name: "front door", prompt: "Open the front door" },
+    graveyard_gate: { name: "graveyard gate", prompt: "Open the graveyard gate" },
+    church_doors: { name: "church doors", prompt: "Open the church doors" },
+    crypt_door: { name: "crypt door", prompt: "Push the crypt door" },
+  },
+
+  lakePuzzle: {
+    prompt: "Haul the mooring chain",
+    gaugeHint: "Pull when the mark crosses the green. Do not let the chain slip.",
+    slipped: "The chain slips.",
+    pulled: "The boat grinds closer.",
+    done: "The boat scrapes the shore. Something glints in the bow.",
+    keyPrompt: "Take the key from the chain",
+    coinPrompt: "Take the coin from the boat",
+  },
+
+  houseLines: {
+    cellarPrompt: "Open the cellar hatch",
+    stairsUpPrompt: "Climb the stairs",
+    pageDustyPrompt: "Read the torn page",
+    chestPrompt: "Open the old chest",
+    bottlePrompt: "Take the glass bottle",
+    pageRead: "Dust hides most of the words.",
+    creakNote: "The boards groan under you.",
+  },
+
+  bridgeLines: {
+    ropePrompt: "Climb down under the arch",
+    climbUpPrompt: "Climb up to the bridge",
+    hollowNote: "Cold stone, hidden from the bridge.",
+  },
+
+  cryptLines: {
+    enterPrompt: "Enter the crypt",
+    leavePrompt: "Leave the crypt",
+    tollPrompt: "Pull the bell rope",
+    bellPrompt: "Strike the bell",
+    wrong: "The bells fall silent. The latch stays shut.",
+    solved: "A latch clicks deep in the stone.",
+    hint: "The rope sets the toll. Answer it in the same order.",
+    nichePrompt: "Take from the niche",
+  },
+
+  churchLines: {
+    darkInside: "The dark inside swallows the light. It is not time to go in yet.",
+  },
 };

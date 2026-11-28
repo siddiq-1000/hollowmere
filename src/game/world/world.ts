@@ -6,6 +6,10 @@ import { Colliders } from './collision'
 import { buildForest, edgeDistance } from './forest'
 import { makeMaterials, type BuildCtx, type Flicker } from './kit'
 import { buildBridge, bridgeAnchors, type BridgeGate } from './landmarks/bridge'
+import { Beacons } from './beacons'
+import { buildClueVisuals } from './clueVisuals'
+import { buildInteriors, type Pocket } from './interiors'
+import { createRig } from './rig'
 import { buildChurch, churchAnchors } from './landmarks/church'
 import { buildFountain, fountainAnchors } from './landmarks/fountain'
 import { buildGraveyard, graveyardAnchors } from './landmarks/graveyard'
@@ -56,7 +60,9 @@ export function createWorld() {
   const waterClock = { value: 0 }
   scene.add(buildWater(waterClock))
 
-  const ctx: BuildCtx = { colliders, lamps, flickers, animators, heightAt, rng }
+  const rig = createRig()
+  scene.add(rig.root)
+  const ctx: BuildCtx = { colliders, lamps, flickers, animators, heightAt, rng, rig }
 
   // Where trees may not grow: water, paths, plazas, bridge, and a clearing around every landmark
   const clearings: Array<[number, number, number]> = [
@@ -87,6 +93,11 @@ export function createWorld() {
   scene.add(buildChurch(ctx, mats))
   scene.add(buildProps(ctx, mats, blocked))
 
+  scene.add(buildClueVisuals(ctx))
+  const interiors = buildInteriors(ctx)
+  scene.add(interiors.group)
+  const beacons = new Beacons()
+  scene.add(beacons.group)
   // The candle upstairs: the one warm light in the house
   lamps[3]!.position.set(houseAnchors.candleWindow.x, heightAt(LM.hauntedHouse.x, LM.hauntedHouse.z) + houseAnchors.candleWindow.y, houseAnchors.candleWindow.z + 1.4)
 
@@ -115,6 +126,11 @@ export function createWorld() {
   }
 
   const baseLamp = lamps.map(l => l.intensity)
+  const baseHemi = hemi.intensity
+  const baseMoon = moonLight.intensity
+  const lampHome = lamps.map(l => l.position.clone())
+  let pocket: Pocket | null = null
+  let indoorDim = 1
 
   return {
     scene,
@@ -124,6 +140,33 @@ export function createWorld() {
     lamps,
     hemi,
     moonLight,
+    rig,
+    beacons,
+    pockets: { cellar: interiors.cellar, crypt: interiors.crypt },
+    get pocket() {
+      return pocket
+    },
+    /** Move the pocket lamps into a sealed room (or back home with null); hides the village weather. */
+    setPocket(p: Pocket | null) {
+      pocket = p
+      atmosphere.group.visible = !p
+      forest.group.visible = !p
+      for (let i = 0; i < 2; i++) {
+        const l = lamps[i]!
+        if (p) l.position.set(p.lights[i]!.x, p.lights[i]!.y, p.lights[i]!.z)
+        else l.position.copy(lampHome[i]!)
+      }
+      hemi.intensity = p ? 0.05 : baseHemi * indoorDim
+      moonLight.intensity = p ? 0 : baseMoon * indoorDim
+    },
+    /** 1 outside, lower inside the house walls (moon and sky light fall off). */
+    setIndoorDim(f: number) {
+      indoorDim = f
+      if (!pocket) {
+        hemi.intensity = baseHemi * f
+        moonLight.intensity = baseMoon * f
+      }
+    },
     treeCount: forest.treeCount,
     colliderCount: colliders.count,
     limits: { x: limX, z: limZ },
@@ -156,6 +199,9 @@ export function createWorld() {
         lamps[i]!.intensity = baseLamp[i]! * (0.82 + n * 0.32)
       }
       for (const a of animators) a(t, dt)
+      for (const g of Object.values(rig.gates)) g.update(dt)
+      rig.update(dt, t)
+      beacons.update(dt, t)
       forest.update(cam.x, cam.z)
       atmosphere.update(t, dt, cam)
     },

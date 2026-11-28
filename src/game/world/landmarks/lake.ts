@@ -1,28 +1,25 @@
 import * as THREE from 'three'
 import { CONFIG } from '../../../config/config'
+import { STORY } from '../../../config/story'
 import { lerp, mulberry32, nearestOnPolyline } from '../../../core/util'
 import { Batch, boxG, cylG, paint, type BuildCtx, type MatKey } from '../kit'
 import { riverPoints } from '../terrain'
 import { makeRippleTexture } from '../textures'
 import { makeSway } from '../wind'
+import { lake as lakeLayout } from '../layout'
+import { makeKeyMesh, makeCoinMesh } from '../pickups'
 
 const T = CONFIG.terrain
 const LK = T.lake
-
-/** First point going south from (x, zStart) where the ground drops under the waterline. */
-function shoreZ(ctx: BuildCtx, x: number, zStart: number): number {
-  let z = zStart
-  while (z < LK.cz && ctx.heightAt(x, z) > 0.04) z += 0.2
-  return z
-}
 
 export const lakeAnchors = (() => {
   const L = CONFIG.landmarks.lake
   return {
     spawn: { x: L.x, z: L.z },
     /** Mooring post on the shore; the boat chain hangs from here (Phase 2 puzzle). */
-    post: { x: -98, z: 60 },
-    boat: { x: -98, z: 66 },
+    post: lakeLayout.post,
+    /** Where the boat floats until the chain has been hauled in. */
+    boat: lakeLayout.boatFar,
   }
 })()
 
@@ -36,13 +33,10 @@ export function buildLake(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>): 
   const rnd = mulberry32(8123)
 
   // ---- locate the mooring post and boat from the actual shoreline
-  const px = lakeAnchors.post.x
-  const pz = shoreZ(ctx, px, 52) - 0.9
-  lakeAnchors.post.z = pz
-  const bx = px + 1.4
-  const bz = pz + 6.2
-  lakeAnchors.boat.x = bx
-  lakeAnchors.boat.z = bz
+  const px = lakeLayout.post.x
+  const pz = lakeLayout.post.z
+  const bx = lakeLayout.boatFar.x
+  const bz = lakeLayout.boatFar.z
 
   // ---- rowboat (hull from an extruded outline with the middle cut out)
   const hullShape = new THREE.Shape()
@@ -75,7 +69,10 @@ export function buildLake(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>): 
   boatGroup.rotation.y = -Math.atan2(pz - bz, px - bx) // bow (+x local) toward the post
   out.add(boatGroup)
   const baseRy = boatGroup.rotation.y
+  const boatPos = { x: bx, z: bz }
   ctx.animators.push(t => {
+    boatGroup.position.x = boatPos.x
+    boatGroup.position.z = boatPos.z
     boatGroup.position.y = 0.02 + Math.sin(t * 0.9) * 0.035
     boatGroup.rotation.z = Math.sin(t * 0.7 + 1.0) * 0.03
     boatGroup.rotation.x = Math.sin(t * 0.55) * 0.02
@@ -96,28 +93,73 @@ export function buildLake(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>): 
   const linkGeo = new THREE.TorusGeometry(0.075, 0.019, 5, 9)
   const links = new THREE.InstancedMesh(linkGeo, new THREE.MeshStandardMaterial({ color: 0x2c2f35, roughness: 0.55, metalness: 0.85 }), 40)
   const start = new THREE.Vector3(px + 0.1, ctx.heightAt(px, pz) + 0.75, pz + 0.1)
-  const bowWorld = new THREE.Vector3(bx + Math.cos(-baseRy) * 2.25, 0.07, bz + Math.sin(-baseRy) * 2.25)
   const m = new THREE.Matrix4()
   const qq = new THREE.Quaternion()
-  for (let i = 0; i < 40; i++) {
-    const t = i / 39
-    const sag = Math.sin(t * Math.PI) * 1.05
-    const p = new THREE.Vector3().lerpVectors(start, bowWorld, t)
-    p.y -= sag
-    const next = new THREE.Vector3().lerpVectors(start, bowWorld, Math.min(1, t + 0.025))
-    next.y -= Math.sin(Math.min(1, t + 0.025) * Math.PI) * 1.05
-    const dir = next.sub(p).normalize()
-    qq.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir)
-    const twist = new THREE.Quaternion().setFromAxisAngle(dir, i % 2 ? Math.PI / 2 : 0)
-    qq.premultiply(twist)
-    m.compose(p, qq, new THREE.Vector3(1, 1, 1))
-    links.setMatrixAt(i, m)
+  const unit = new THREE.Vector3(1, 1, 1)
+  const X = new THREE.Vector3(1, 0, 0)
+  const bowWorld = new THREE.Vector3()
+  const twist = new THREE.Quaternion()
+  const p = new THREE.Vector3()
+  const next = new THREE.Vector3()
+  /** Lay the 40 links from the post to the boat's bow; the sag shrinks as the boat comes in. */
+  const layChain = (): void => {
+    bowWorld.set(boatPos.x + Math.cos(-baseRy) * 2.25, 0.07, boatPos.z + Math.sin(-baseRy) * 2.25)
+    const span = Math.hypot(bowWorld.x - start.x, bowWorld.z - start.z)
+    const depth = 1.05 * Math.min(1, Math.max(0.25, span / 6.2))
+    for (let i = 0; i < 40; i++) {
+      const t = i / 39
+      p.lerpVectors(start, bowWorld, t)
+      p.y -= Math.sin(t * Math.PI) * depth
+      const t2 = Math.min(1, t + 0.025)
+      next.lerpVectors(start, bowWorld, t2)
+      next.y -= Math.sin(t2 * Math.PI) * depth
+      const dir = next.sub(p).normalize()
+      qq.setFromUnitVectors(X, dir)
+      twist.setFromAxisAngle(dir, i % 2 ? Math.PI / 2 : 0)
+      qq.premultiply(twist)
+      m.compose(p, qq, unit)
+      links.setMatrixAt(i, m)
+    }
+    links.instanceMatrix.needsUpdate = true
   }
-  links.instanceMatrix.needsUpdate = true
+  layChain()
   links.frustumCulled = false
   links.castShadow = true
   out.add(links)
 
+  // ---- Phase 2: the haul. `setHaul(0..1)` drags the boat from the far water to the shore.
+  let haul = 0
+  const dirX = Math.cos(-baseRy)
+  const dirZ = Math.sin(-baseRy)
+  const haulState = { done: false }
+  ctx.rig.parts.lake = {
+    post: lakeLayout.post,
+    get haul() {
+      return haul
+    },
+    setHaul(t: number) {
+      haul = Math.min(1, Math.max(0, t))
+      boatPos.x = lerp(lakeLayout.boatFar.x, lakeLayout.boatNear.x, haul)
+      boatPos.z = lerp(lakeLayout.boatFar.z, lakeLayout.boatNear.z, haul)
+      layChain()
+    },
+    state: haulState,
+    boatNear: lakeLayout.boatNear,
+    /** Keeps the key and coin reachable: where they sit once the boat is in. */
+    bow: { x: lakeLayout.boatNear.x + dirX * 2.0, z: lakeLayout.boatNear.z + dirZ * 2.0 },
+  }
+  ctx.rig.addPickup({
+    id: 'pickup_rusted_chain_key', kind: 'key', item: 'rusted_chain_key',
+    x: lakeLayout.boatNear.x + dirX * 1.9, z: lakeLayout.boatNear.z + dirZ * 1.9, y: 0.55, radius: 3.2,
+    group: makeKeyMesh('rusted_chain_key', 1.3), prompt: STORY.lakePuzzle.keyPrompt,
+    when: () => haulState.done,
+  })
+  ctx.rig.addPickup({
+    id: 'pickup_coin_water', kind: 'coin', item: 'coin_water',
+    x: lakeLayout.boatNear.x + dirX * 0.1, z: lakeLayout.boatNear.z + dirZ * 0.1, y: 0.35, radius: 3.6,
+    group: makeCoinMesh('coin_water', 1.4), prompt: STORY.lakePuzzle.coinPrompt,
+    when: () => haulState.done,
+  })
   // ---- claw scratches in the mud around the post: bunches of four dragged lines
   const scratches = new Batch()
   for (let g = 0; g < 9; g++) {

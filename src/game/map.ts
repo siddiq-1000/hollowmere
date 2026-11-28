@@ -2,6 +2,7 @@ import { CONFIG } from '../config/config'
 import { STORY } from '../config/story'
 import { UI_TEXT } from '../config/ui-text'
 import { lerp, worldToPct } from '../core/util'
+import type { MapMark } from './puzzles'
 
 const MAP_URL = './assets/hollowmere-map.webp'
 
@@ -19,6 +20,10 @@ export class MapScreen {
   private shownY = 0
   private shownYaw = 0
   private first = true
+  private marksEl: HTMLDivElement | null = null
+  private routeEl: SVGSVGElement | null = null
+  private route: Array<[number, number]> | null = null
+  private routeSticky = false
   private openFlag = false
   usingFallback = false
 
@@ -83,6 +88,64 @@ export class MapScreen {
     this.marker.style.top = `${this.shownY}%`
     // yaw 0 faces north (up the map); positive yaw turns left (counter-clockwise)
     this.cone.style.transform = `translate(-50%, -100%) rotate(${(-this.shownYaw * 180) / Math.PI}deg)`
+  }
+
+  /** Elias's numbered marks, the dashed sewage route and the notes panel. Empty marks hide them all. */
+  setMarks(numbered: readonly MapMark[], sewage: MapMark | null): void {
+    this.marksEl?.remove()
+    this.marksEl = null
+    if (!numbered.length && !sewage) return
+    const L = CONFIG.landmarks
+    const spots: Record<number, { xPct: number; yPct: number }> = { 1: L.lake, 2: L.bridge, 3: L.fountain, 4: L.hauntedHouse, 5: L.graveyard, 6: L.church }
+    const wrap = document.createElement('div')
+    wrap.className = 'map-marks'
+    wrap.style.cssText = 'position:absolute;inset:0;pointer-events:none'
+    let html = ''
+    for (const m of numbered) {
+      const p = spots[m.id as number]
+      if (p) html += `<div class="map-mark" style="left:${p.xPct}%;top:${p.yPct}%">${m.id}</div>`
+    }
+    if (sewage) {
+      const d = CONFIG.quest.sewagePathPct.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' ')
+      html += `<svg class="map-sewage" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${d}"/></svg>`
+    }
+    const esc = (t: string) => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)
+    const rows = numbered.map(m => `<div><b>${m.id}</b> ${esc(m.place)}: ${esc(m.note)}</div>`).join('')
+    const sew = sewage ? `<div><b>- - -</b> ${esc(UI_TEXT.mapNotesSewage)}: ${esc(sewage.note)}</div>` : ''
+    html += `<div class="map-notes"><h4>${esc(UI_TEXT.mapNotesTitle)}</h4>${rows}${sew}</div>`
+    wrap.innerHTML = html
+    this.frame.insertBefore(wrap, this.marker)
+    this.marksEl = wrap
+  }
+
+  /** The Hollow Iron route to the church: a polyline in percent, or null to remove it. */
+  setRoute(points: ReadonlyArray<readonly [number, number]> | null, sticky = false): void {
+    this.routeSticky = sticky
+    this.route = points ? points.map(p => [p[0], p[1]] as [number, number]) : null
+    if (!this.route) {
+      this.routeEl?.remove()
+      this.routeEl = null
+      return
+    }
+    if (!this.routeEl) {
+      const ns = 'http://www.w3.org/2000/svg'
+      const svg = document.createElementNS(ns, 'svg')
+      svg.setAttribute('class', 'map-route')
+      svg.setAttribute('viewBox', '0 0 100 100')
+      svg.setAttribute('preserveAspectRatio', 'none')
+      svg.appendChild(document.createElementNS(ns, 'path'))
+      this.frame.insertBefore(svg, this.marker)
+      this.routeEl = svg
+    }
+    this.routeEl.querySelector('path')!.setAttribute('d', this.route.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' '))
+  }
+
+  get routeShown(): boolean {
+    return !!this.route
+  }
+
+  get routeIsSticky(): boolean {
+    return this.routeSticky
   }
 
   /** Current marker position on the map in percent, for tests and the tuning panel. */

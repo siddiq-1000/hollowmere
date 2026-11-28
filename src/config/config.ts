@@ -239,4 +239,44 @@ export const CONFIG = {
     minPixelRatio: 1,
     adjustWindowSeconds: 2,
   },
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 2 ADDITIONS. Keys, gates, pickups, clues, coin powers and the interiors.
+  // ───────────────────────────────────────────────────────────────────────────
+  quest: {
+    gateSwingSeconds: 1.1,
+    fadeSeconds: 0.45, // each half of the screen fade used for stairs and the hollow
+    pickupRange: 2.6,
+    // Mooring chain: a marker sweeps the gauge; press interact while it is inside the green zone.
+    chain: { pullsNeeded: 3, sweepSeconds: 1.25, zoneCentre: 0.5, zoneHalfWidth: 0.13, slipPenalty: 1, cancelDistance: 5.5, haulSeconds: 1.4 },
+    // Crypt bells: the toll plays this order (0 = low, 1 = mid, 2 = high); repeat it with interact.
+    chimes: { sequence: [1, 2, 0, 1], frequencies: [196, 262, 330], stepSeconds: 0.7, resetSeconds: 6 },
+    letter: { lineSeconds: 0.9, blankLineSeconds: 0.35 },
+    /** Elias's dashed sewage route on the map image, in percent: fountain to the church-side grate. */
+    sewagePathPct: [[45.3, 58.4], [52.2, 63.5], [61.8, 65], [72.1, 63.5], [81, 57.4], [86.5, 48.8], [89.6, 40.3], [90.5, 34.8]],
+    plazaFenceRadius: 9.7,
+    plazaGateHalfWidth: 1.45,
+    houseFloorY: 0.82, // interior floor height above the house site
+    creakChancePerStep: 0.55,
+    hollowCrouchEye: 1.15,
+  },
+  powers: {
+    // Still Water
+    waterFootstepScale: 0.12,
+    waterReedStepScale: 0.4,
+    waterNoiseScale: 0.3,
+    // Ash & Stone
+    shakeDamp: 0.15,
+    fearShakeAmount: 0.012, // radians of roll at full fear
+    tremorSeconds: 2.4,
+    tremorAmount: 0.03,
+    ambientTremorMinSeconds: 26,
+    ambientTremorMaxSeconds: 52,
+    // Gleaming Ember
+    emberFogScale: 0.28,
+    emberFogFade: 2.2, // per second
+    // Hollow Iron
+    pulseRadius: 70,
+    // clue restoration reach (metres) per coin id
+    clueRange: { coin_water: 26, coin_earth: 20, coin_ember: 16, coin_air: 14, coin_bell: 60 },
+  },
 };

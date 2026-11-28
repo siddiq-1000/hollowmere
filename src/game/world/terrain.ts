@@ -1,12 +1,13 @@
 import { CONFIG } from '../../config/config'
 import { clamp, fbm, lerp, nearestOnPolyline, pctToWorld, smoothstep, type Vec2 } from '../../core/util'
+import { houseFloorAt } from './floors'
 
 /**
  * Pure terrain model (no three.js): the single source of truth for ground height, water,
  * walkability, surface type, paths and the bridge deck. The renderer, the player and the
  * audio all ask this module what is under a given (x, z).
  */
-export type Surface = 'grass' | 'gravel' | 'stone' | 'water'
+export type Surface = 'grass' | 'gravel' | 'stone' | 'water' | 'wood'
 
 const T = CONFIG.terrain
 const LM = CONFIG.landmarks
@@ -112,6 +113,8 @@ export function heightAt(x: number, z: number): number {
 
 /** Height the feet stand on: the bridge deck if over it, otherwise the ground. */
 export function groundY(x: number, z: number): number {
+  const floor = houseFloorAt(x, z)
+  if (floor !== null) return floor
   const deck = deckAt(x, z)
   if (deck && Math.abs(deck.l) <= bridgeSpec.deckHalfWidth + 0.05) return deck.y
   return heightAt(x, z)
@@ -142,6 +145,7 @@ export function plazaMask(x: number, z: number): number {
 
 /** What the player is walking on, for footstep sounds and wading. */
 export function surfaceAt(x: number, z: number): Surface {
+  if (houseFloorAt(x, z) !== null) return 'wood'
   if (deckAt(x, z)) return 'stone'
   if (heightAt(x, z) < -0.02) return 'water'
   if (plazaMask(x, z) > 0.5) return 'stone'

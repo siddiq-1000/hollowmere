@@ -1,5 +1,9 @@
 import * as THREE from 'three'
 import { CONFIG } from '../../../config/config'
+import { Gate } from '../gates'
+import { HOUSE } from '../floors'
+import { house as houseLayout } from '../layout'
+import { makeCoinMesh } from '../pickups'
 import { Batch, boxG, addFence, flickerMaterial, gableG, type BuildCtx, type MatKey } from '../kit'
 
 /**
@@ -12,13 +16,52 @@ export function buildHauntedHouse(ctx: BuildCtx, mats: Record<MatKey, THREE.Mate
   const W = 20
   const D = 11
   const H = 7.4
-  const floorY = 0.8
+  const floorY = CONFIG.quest.houseFloorY
   const b = new Batch()
   const rnd = ctx.rng
 
   // Foundation and walls
-  b.add('stone', boxG(W + 0.8, 1.0, D + 0.8, 0x2f2f33, { dark: 0.5, moss: 0.5, seed: 3 }))
-  b.add('plaster', boxG(W, H, D, 0x6b6966, { dark: 0.6, noise: 0.18, moss: 0.35, seed: 5 }), 0, floorY, 0)
+  b.add('stone', boxG(W + 0.8, floorY, D + 0.8, 0x2f2f33, { dark: 0.5, moss: 0.5, seed: 3 }))
+  // Ground storey is hollow so the player can walk in: four walls (the front has a 2 m door gap),
+  // a ceiling slab, then the solid upper storey. Interior floor is a plank overlay at floorY.
+  const T = 0.5
+  const GH = 3.6
+  const wallCol = 0x6b6966
+  b.add('stone', boxG(W - 2 * T, 0.02, D - 2 * T, 0x2b2118, { dark: 0.3, noise: 0.3, seed: 90 }), 0, floorY - 0.02, 0)
+  b.add('plaster', boxG(9, GH, T, wallCol, { dark: 0.6, noise: 0.18, moss: 0.35, seed: 5 }), -5.5, floorY, D / 2 - T / 2)
+  b.add('plaster', boxG(9, GH, T, wallCol, { dark: 0.6, noise: 0.18, moss: 0.35, seed: 6 }), 5.5, floorY, D / 2 - T / 2)
+  b.add('plaster', boxG(2, GH - 2.9, T, wallCol, { dark: 0.4, noise: 0.18, seed: 7 }), 0, floorY + 2.9, D / 2 - T / 2)
+  b.add('plaster', boxG(W, GH, T, wallCol, { dark: 0.6, noise: 0.18, moss: 0.3, seed: 8 }), 0, floorY, -D / 2 + T / 2)
+  for (const sx of [-1, 1]) b.add('plaster', boxG(T, GH, D - 2 * T, wallCol, { dark: 0.6, noise: 0.18, moss: 0.3, seed: 9 + sx }), sx * (W / 2 - T / 2), floorY, 0)
+  b.add('plaster', boxG(W, 0.3, D, 0x4a4743, { dark: 0.3, noise: 0.2, seed: 10 }), 0, floorY + GH, 0)
+  b.add('plaster', boxG(W, H - GH - 0.3, D, wallCol, { dark: 0.3, noise: 0.18, moss: 0.2, seed: 11 }), 0, floorY + GH + 0.3, 0)
+  // Interior partitions: a front hall, a study (back left), a middle room with the hatch, a back right room
+  const partCol = 0x57534d
+  const part = (x: number, z: number, hx: number, hz: number) => {
+    b.add('plaster', boxG(hx * 2, GH, hz * 2, partCol, { dark: 0.5, noise: 0.22, moss: 0.2, seed: x + z }), x, floorY, z)
+    ctx.colliders.addBox(L.x + x, L.z + z, hx, hz)
+  }
+  part(-5.3, 0.9, 4.2, 0.125) // hall wall, west of the doorway
+  part(5.3, 0.9, 4.2, 0.125) // hall wall, east of the doorway
+  for (const sx of [-1, 1]) {
+    part(sx * 3.6, -4.2, 0.125, 0.8) // room divider, back segment
+    part(sx * 3.6, -0.5, 0.125, 1.4) // room divider, front segment
+  }
+  // Skirting boards and a few fallen planks, so the interior reads as a ruin
+  for (const sx of [-1, 1]) b.add('wood', boxG(0.06, 0.25, D - 2 * T, 0x1f1710, { dark: 0.3 }), sx * (W / 2 - T - 0.03), floorY, 0)
+  b.add('wood', boxG(W - 2 * T, 0.25, 0.06, 0x1f1710, { dark: 0.3 }), 0, floorY, -D / 2 + T + 0.03)
+  for (let i = 0; i < 7; i++) {
+    b.add('wood', boxG(0.14 + rnd() * 0.1, 0.05, 1.2 + rnd() * 1.4, 0x34281c, { dark: 0.4, noise: 0.3, seed: i + 70 }), -8 + rnd() * 16, floorY, -4 + rnd() * 8, rnd() * 3.1)
+  }
+  // Furniture: a long hall table, a study desk (the Air coin lies on it), a bed frame, a bookcase
+  const furn = (x: number, z: number, w: number, h: number, d: number, hex: number, seed: number) => {
+    b.add('wood', boxG(w, h, d, hex, { dark: 0.4, noise: 0.3, seed }), x, floorY, z)
+    ctx.colliders.addBox(L.x + x, L.z + z, w / 2, d / 2)
+  }
+  furn(4.8, 3.2, 2.2, 0.85, 0.9, 0x3b2d20, 80)
+  furn(-6.9, -4.0, 1.8, 0.9, 1.1, 0x3b2d20, 81)
+  furn(6.9, -3.7, 2.0, 0.5, 1.1, 0x2d2219, 82)
+  furn(-9.1, -1.8, 0.5, 2.0, 1.7, 0x2d2219, 83)
 
   // Rear wing with its own roof
   const wingX = 6.5
@@ -68,9 +111,15 @@ export function buildHauntedHouse(ctx: BuildCtx, mats: Record<MatKey, THREE.Mate
   for (const x of [-7, -2.5, 2.5, 7]) addWindow(x, floorY + 4.7, -D / 2 - 0.02, Math.PI, x > 0 && x < 4, false)
 
   // Door, porch and steps
-  b.add('wood', boxG(2.0, 2.9, 0.18, 0x2b1d13, { dark: 0.3, noise: 0.2, seed: 21 }), 0, floorY, front + 0.04)
   b.add('wood', boxG(2.5, 0.22, 0.22, 0x21160e), 0, floorY + 2.9, front + 0.05)
-  b.add('iron', boxG(0.28, 0.16, 0.1, 0x25282e), 0.62, floorY + 1.4, front + 0.17) // lock plate
+  // a sloped threshold plank joins the porch deck to the raised floor
+  {
+    const rise = floorY - 0.4
+    const run = 1.6
+    const ang = Math.atan2(rise, run)
+    b.add('wood', boxG(2.0, 0.08, Math.hypot(rise, run), 0x33271b, { dark: 0.4, noise: 0.3, seed: 24 }), 0, (floorY + 0.4) / 2 - 0.08, 5.0 + run / 2, 0, ang)
+  }
+  b.add('wood', boxG(2.6, 0.2, 0.8, 0x2f241b, { dark: 0.5, seed: 25 }), 0, 0.0, front + 3.45) // porch step
   b.add('wood', boxG(8.6, 0.1, 3.4, 0x3d2f23, { dark: 0.5, noise: 0.25, seed: 4 }), 0, 0.3, front + 1.7)
   for (const x of [-4.1, -1.6, 1.6, 4.1]) b.add('wood', boxG(0.24, 3.0, 0.24, 0x2f241b, { dark: 0.3, seed: x }), x, 0.34, front + 3.2)
   b.add('wood', boxG(9.0, 0.22, 3.8, 0x20262c, { dark: 0.2 }), 0, 3.4, front + 1.7, 0, -0.1)
@@ -133,10 +182,55 @@ export function buildHauntedHouse(ctx: BuildCtx, mats: Record<MatKey, THREE.Mate
   fenceGroup.position.set(L.x, gy, L.z)
 
   // Colliders: main block, wing and the porch posts (the porch itself is walkable)
-  ctx.colliders.addBox(L.x, L.z, W / 2 + 0.3, D / 2 + 0.3)
+  ctx.colliders.addBox(L.x - 5.5, L.z + D / 2 - T / 2, 4.5, T / 2)
+  ctx.colliders.addBox(L.x + 5.5, L.z + D / 2 - T / 2, 4.5, T / 2)
+  ctx.colliders.addBox(L.x, L.z - D / 2 + T / 2, W / 2, T / 2)
+  for (const sx of [-1, 1]) ctx.colliders.addBox(L.x + sx * (W / 2 - T / 2), L.z, T / 2, D / 2)
   ctx.colliders.addBox(L.x + wingX, L.z + wingZ, 4.7, 3.8)
   for (const x of [-4.1, -1.6, 1.6, 4.1]) ctx.colliders.addCircle(L.x + x, L.z + front + 3.2, 0.2)
 
+  // ---- Phase 2: the front door is a single leaf swinging inward; it stays locked until the iron key.
+  const doorBatch = new Batch()
+  doorBatch.add('wood', boxG(1.96, 2.9, 0.18, 0x2b1d13, { dark: 0.3, noise: 0.2, seed: 21 }), 0.98, 0, 0)
+  doorBatch.add('iron', boxG(0.28, 0.16, 0.1, 0x25282e), 1.55, 1.4, 0.13) // lock plate
+  doorBatch.add('iron', boxG(0.1, 0.1, 0.16, 0x25282e), 1.7, 1.25, 0.1) // handle
+  const doorPivot = new THREE.Group()
+  doorPivot.add(doorBatch.build(mats))
+  doorPivot.position.set(-0.99, floorY, front - T / 2)
+  group.add(doorPivot)
+  const doorBlock = ctx.colliders.addSegment(L.x - 1, L.z + front - T / 2, L.x + 1, L.z + front - T / 2, 0.35)
+  ctx.rig.gates.house_door = new Gate('house_door', [{ pivot: doorPivot, closed: 0, open: Math.PI / 2 }], doorBlock ? [doorBlock] : [], houseLayout.door.x, houseLayout.door.z)
+  // ---- the cellar hatch in the middle room
+  const hatchAt = { x: houseLayout.hatch.x - L.x, z: houseLayout.hatch.z - L.z }
+  const hatchB = new Batch()
+  hatchB.add('earth', boxG(1.1, 0.01, 1.1, 0x000000, { noise: 0 }), hatchAt.x, floorY, hatchAt.z)
+  hatchB.add('wood', boxG(1.3, 0.04, 0.08, 0x1c1410), hatchAt.x, floorY, hatchAt.z - 0.65)
+  hatchB.add('wood', boxG(1.3, 0.04, 0.08, 0x1c1410), hatchAt.x, floorY, hatchAt.z + 0.65)
+  hatchB.add('wood', boxG(0.08, 0.04, 1.3, 0x1c1410), hatchAt.x - 0.65, floorY, hatchAt.z)
+  hatchB.add('wood', boxG(0.08, 0.04, 1.3, 0x1c1410), hatchAt.x + 0.65, floorY, hatchAt.z)
+  group.add(hatchB.build(mats))
+  const lid = new THREE.Group()
+  const lidB = new Batch()
+  lidB.add('wood', boxG(1.2, 0.07, 1.2, 0x3a2b1d, { dark: 0.4, noise: 0.3, seed: 85 }), 0.6, 0, 0)
+  lidB.add('iron', boxG(0.18, 0.04, 0.18, 0x25282e), 0.6, 0.07, 0)
+  lid.add(lidB.build(mats))
+  lid.position.set(hatchAt.x - 0.6, floorY, hatchAt.z)
+  group.add(lid)
+  let hatchOpen = 0
+  let hatchTarget = 0
+  ctx.animators.push((_t, dt) => {
+    if (hatchOpen === hatchTarget) return
+    hatchOpen += Math.sign(hatchTarget - hatchOpen) * Math.min(Math.abs(hatchTarget - hatchOpen), dt * 2.2)
+    lid.rotation.z = hatchOpen * 1.55
+  })
+  ctx.rig.parts.house = {
+    hatch: { setOpen: (o: boolean) => { hatchTarget = o ? 1 : 0 }, get open() { return hatchTarget > 0 } },
+  }
+  // ---- the Coin of Whispering Wind lies on the study desk
+  ctx.rig.addPickup({
+    id: 'pickup_coin_air', kind: 'coin', item: 'coin_air', x: houseLayout.airCoin.x, z: houseLayout.airCoin.z, y: HOUSE.floorY + 1.0, radius: 2.4,
+    group: makeCoinMesh('coin_air', 1.4), prompt: 'Take the coin from the desk',
+  })
   const out = new THREE.Group()
   out.name = 'hauntedHouse'
   out.add(group, fenceGroup)
