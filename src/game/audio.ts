@@ -1,0 +1,532 @@
+import { CONFIG } from '../config/config'
+import { clamp, lerp, mulberry32 } from '../core/util'
+import type { Surface } from './world/terrain'
+
+const S = CONFIG.soundscape
+
+type Ctx = AudioContext
+
+/** Rendered white noise reused by every noisy sound. */
+function makeNoise(ctx: Ctx, seconds = 3): AudioBuffer {
+  const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate)
+  const d = buf.getChannelData(0)
+  const r = mulberry32(1234)
+  let b0 = 0
+  let b1 = 0
+  let b2 = 0
+  for (let i = 0; i < d.length; i++) {
+    // pink-ish: three leaky integrators of white noise
+    const w = r() * 2 - 1
+    b0 = 0.997 * b0 + w * 0.05
+    b1 = 0.985 * b1 + w * 0.1
+    b2 = 0.9 * b2 + w * 0.3
+    d[i] = (b0 + b1 + b2 + w * 0.2) * 0.45
+  }
+  return buf
+}
+
+/**
+ * All sound is synthesised: wind, a low drone, lapping water, owls and crows, creaks, footsteps by
+ * surface, the flashlight click, a positional ringing phone, a heartbeat and laboured breathing.
+ * Nothing here loads a file. Call `unlock()` from a user gesture.
+ */
+export class AudioEngine {
+  ctx: Ctx | null = null
+  private master!: GainNode
+  private noise!: AudioBuffer
+  private wind!: { gain: GainNode; filter: BiquadFilterNode; whistle: GainNode }
+  private water!: { gain: GainNode }
+  private breath!: { gain: GainNode; lfoGain: GainNode; lfo: OscillatorNode }
+  private phone!: { panner: PannerNode; lowpass: BiquadFilterNode; gain: GainNode }
+  private rnd = mulberry32(777)
+  private nextEvent = 6
+  private clock = 0
+  private beatTimer = 0
+  private heart = 0
+  private breathLevel = 0
+  private ringT = 0
+  private masterVolume = 1
+  muted = false
+  private pausedFlag = false
+  unlocked = false
+  /** Where the phone is, for the panner. */
+  phonePos = { x: CONFIG.landmarks.church.x, y: 1.4, z: CONFIG.landmarks.church.z - 6 }
+
+  get ready(): boolean {
+    return !!this.ctx && this.ctx.state === 'running'
+  }
+
+  /** Create (or resume) the audio graph. Safe to call repeatedly. */
+  unlock(): void {
+    if (!this.ctx) {
+      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      if (!Ctor) return
+      this.ctx = new Ctor({ latencyHint: 'interactive' })
+      this.build(this.ctx)
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume()
+    this.unlocked = true
+  }
+
+  private build(ctx: Ctx): void {
+    this.noise = makeNoise(ctx)
+    const comp = ctx.createDynamicsCompressor()
+    comp.threshold.value = -14
+    comp.ratio.value = 4
+    this.master = ctx.createGain()
+    this.master.gain.value = 0
+    this.master.connect(comp).connect(ctx.destination)
+    this.master.gain.linearRampToValueAtTime(S.masterVolume * this.masterVolume, ctx.currentTime + 4)
+
+    // ---- wind: two bandpassed noise layers, slow gusts via LFOs
+    const windSrc = this.loop(ctx)
+    const windBand = ctx.createBiquadFilter()
+    windBand.type = 'bandpass'
+    windBand.frequency.value = 380
+    windBand.Q.value = 0.55
+    const windGain = ctx.createGain()
+    windGain.gain.value = 0.0
+    windSrc.connect(windBand).connect(windGain).connect(this.master)
+    const lfo = ctx.createOscillator()
+    lfo.frequency.value = 0.07
+    const lfoDepth = ctx.createGain()
+    lfoDepth.gain.value = 170
+    lfo.connect(lfoDepth).connect(windBand.frequency)
+    lfo.start()
+    const whistleSrc = this.loop(ctx, 1.7)
+    const whistle = ctx.createBiquadFilter()
+    whistle.type = 'bandpass'
+    whistle.frequency.value = 1150
+    whistle.Q.value = 9
+    const whistleGain = ctx.createGain()
+    whistleGain.gain.value = 0
+    whistleSrc.connect(whistle).connect(whistleGain).connect(this.master)
+    const lfo2 = ctx.createOscillator()
+    lfo2.frequency.value = 0.043
+    const lfo2Depth = ctx.createGain()
+    lfo2Depth.gain.value = 260
+    lfo2.connect(lfo2Depth).connect(whistle.frequency)
+    lfo2.start()
+    this.wind = { gain: windGain, filter: windBand, whistle: whistleGain }
+
+    // ---- drone: detuned low oscillators with a slow tremolo, plus a thin cold fifth
+    const droneGain = ctx.createGain()
+    droneGain.gain.value = 0
+    const droneLow = ctx.createBiquadFilter()
+    droneLow.type = 'lowpass'
+    droneLow.frequency.value = 210
+    droneLow.connect(droneGain).connect(this.master)
+    for (const [f, type, g] of [[55, 'sawtooth', 0.5], [55.45, 'sawtooth', 0.5], [82.4, 'sine', 0.3], [110.9, 'sine', 0.12]] as const) {
+      const o = ctx.createOscillator()
+      o.type = type
+      o.frequency.value = f
+      const og = ctx.createGain()
+      og.gain.value = g
+      o.connect(og).connect(droneLow)
+      o.start()
+    }
+    const trem = ctx.createOscillator()
+    trem.frequency.value = 0.11
+    const tremDepth = ctx.createGain()
+    tremDepth.gain.value = 0.35
+    trem.connect(tremDepth).connect(droneGain.gain)
+    trem.start()
+
+    // ---- water lapping: lowpassed noise with a swell
+    const waterSrc = this.loop(ctx, 2.3)
+    const waterLow = ctx.createBiquadFilter()
+    waterLow.type = 'lowpass'
+    waterLow.frequency.value = 650
+    const waterGain = ctx.createGain()
+    waterGain.gain.value = 0
+    const swell = ctx.createGain()
+    swell.gain.value = 0.6
+    const swellLfo = ctx.createOscillator()
+    swellLfo.frequency.value = 0.29
+    const swellDepth = ctx.createGain()
+    swellDepth.gain.value = 0.4
+    swellLfo.connect(swellDepth).connect(swell.gain)
+    swellLfo.start()
+    waterSrc.connect(waterLow).connect(swell).connect(waterGain).connect(this.master)
+    this.water = { gain: waterGain }
+
+    // ---- breathing: noise through a formant filter, gated by a breathing LFO
+    const breathSrc = this.loop(ctx, 1.1)
+    const breathBand = ctx.createBiquadFilter()
+    breathBand.type = 'bandpass'
+    breathBand.frequency.value = 820
+    breathBand.Q.value = 1.1
+    const breathGain = ctx.createGain()
+    breathGain.gain.value = 0
+    const breathLfo = ctx.createOscillator()
+    breathLfo.frequency.value = 0.8
+    const breathLfoGain = ctx.createGain()
+    breathLfoGain.gain.value = 0
+    breathLfo.connect(breathLfoGain).connect(breathGain.gain)
+    breathLfo.start()
+    breathSrc.connect(breathBand).connect(breathGain).connect(this.master)
+    this.breath = { gain: breathGain, lfoGain: breathLfoGain, lfo: breathLfo }
+
+    // ---- the ringing phone, positional
+    const panner = ctx.createPanner()
+    panner.panningModel = 'HRTF'
+    panner.distanceModel = 'inverse'
+    panner.refDistance = S.ringRefDistance
+    panner.rolloffFactor = S.ringRolloff
+    panner.maxDistance = 600
+    const phoneLow = ctx.createBiquadFilter()
+    phoneLow.type = 'lowpass'
+    phoneLow.frequency.value = 500
+    phoneLow.Q.value = 0.4
+    const phoneGain = ctx.createGain()
+    phoneGain.gain.value = 0
+    const phoneEcho = ctx.createDelay(1)
+    phoneEcho.delayTime.value = 0.23
+    const echoFeedback = ctx.createGain()
+    echoFeedback.gain.value = 0.32
+    const echoSend = ctx.createGain()
+    echoSend.gain.value = 0.4
+    phoneGain.connect(phoneLow)
+    phoneLow.connect(panner)
+    phoneLow.connect(echoSend).connect(phoneEcho).connect(panner)
+    phoneEcho.connect(echoFeedback).connect(phoneEcho)
+    panner.connect(this.master)
+    // the bell: three partials, hammered 22 times a second by a square LFO
+    const trill = ctx.createGain()
+    trill.gain.value = 0.55
+    const trillLfo = ctx.createOscillator()
+    trillLfo.type = 'square'
+    trillLfo.frequency.value = 22
+    const trillDepth = ctx.createGain()
+    trillDepth.gain.value = 0.45
+    trillLfo.connect(trillDepth).connect(trill.gain)
+    trillLfo.start()
+    trill.connect(phoneGain)
+    for (const f of [1318, 1568, 2093]) {
+      const o = ctx.createOscillator()
+      o.type = 'square'
+      o.frequency.value = f
+      const og = ctx.createGain()
+      og.gain.value = 0.045
+      o.connect(og).connect(trill)
+      o.start()
+    }
+    this.phone = { panner, lowpass: phoneLow, gain: phoneGain }
+    this.setPhonePosition(this.phonePos.x, this.phonePos.y, this.phonePos.z)
+
+    // fade the layers in so the world does not start with a bang
+    const now = ctx.currentTime
+    windGain.gain.setTargetAtTime(S.windGain * 0.5, now + 0.5, 3)
+    whistleGain.gain.setTargetAtTime(S.windGain * 0.08, now + 1, 4)
+    droneGain.gain.setTargetAtTime(S.droneGain, now + 1, 4)
+  }
+
+  private loop(ctx: Ctx, rate = 1): AudioBufferSourceNode {
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    src.loop = true
+    src.playbackRate.value = rate
+    src.start(0, this.rnd() * 2)
+    return src
+  }
+
+  private setPhonePosition(x: number, y: number, z: number): void {
+    const p = this.phone.panner
+    if (p.positionX) {
+      p.positionX.value = x
+      p.positionY.value = y
+      p.positionZ.value = z
+    } else {
+      ;(p as unknown as { setPosition(x: number, y: number, z: number): void }).setPosition(x, y, z)
+    }
+  }
+
+  // ---- control ----------------------------------------------------------------------------
+
+  setMasterVolume(v: number): void {
+    this.masterVolume = clamp(v, 0, 1)
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : S.masterVolume * this.masterVolume, this.ctx.currentTime, 0.1)
+  }
+
+  /** Pause (menu) fades everything out and suspends the clock; resume brings it back. */
+  setPaused(paused: boolean): void {
+    this.pausedFlag = paused
+    const ctx = this.ctx
+    if (!ctx) return
+    if (paused) {
+      this.master.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05)
+      window.setTimeout(() => {
+        if (this.pausedFlag && ctx.state === 'running') void ctx.suspend()
+      }, 220)
+    } else {
+      void ctx.resume()
+      this.master.gain.setTargetAtTime(this.muted ? 0 : S.masterVolume * this.masterVolume, ctx.currentTime, 0.15)
+    }
+  }
+
+  // ---- per frame --------------------------------------------------------------------------
+
+  /** `listener` is the camera; `waterNear` is 0..1; `gust` 0..1; `dist` the metres to the phone. */
+  update(dt: number, s: { x: number; y: number; z: number; yaw: number; pitch: number; waterNear: number; gust: number; heartbeat: number; breath: number; indoors?: boolean }): void {
+    const ctx = this.ctx
+    if (!ctx || ctx.state !== 'running') return
+    this.clock += dt
+    const now = ctx.currentTime
+
+    // listener
+    const L = ctx.listener
+    const fx = -Math.sin(s.yaw) * Math.cos(s.pitch)
+    const fy = Math.sin(s.pitch)
+    const fz = -Math.cos(s.yaw) * Math.cos(s.pitch)
+    if (L.positionX) {
+      L.positionX.value = s.x
+      L.positionY.value = s.y
+      L.positionZ.value = s.z
+      L.forwardX.value = fx
+      L.forwardY.value = fy
+      L.forwardZ.value = fz
+      L.upX.value = 0
+      L.upY.value = 1
+      L.upZ.value = 0
+    } else {
+      ;(L as unknown as { setPosition(x: number, y: number, z: number): void }).setPosition(s.x, s.y, s.z)
+      ;(L as unknown as { setOrientation(...a: number[]): void }).setOrientation(fx, fy, fz, 0, 1, 0)
+    }
+
+    // wind follows the gusts; water follows the shore
+    this.wind.gain.gain.setTargetAtTime(S.windGain * (0.35 + 0.65 * s.gust), now, 0.6)
+    this.wind.whistle.gain.setTargetAtTime(S.windGain * 0.1 * s.gust * s.gust, now, 0.8)
+    this.water.gain.gain.setTargetAtTime(S.waterGain * s.waterNear * s.waterNear, now, 0.5)
+
+    // phone: double ring, then silence; gets brighter and clearer the closer you are
+    const d = Math.hypot(s.x - this.phonePos.x, s.z - this.phonePos.z)
+    const near = clamp(1 - d / 170, 0, 1)
+    this.phone.lowpass.frequency.setTargetAtTime(lerp(380, 7000, near * near), now, 0.2)
+    this.ringT = (this.ringT + dt) % S.ringCycleSeconds
+    const t = this.ringT
+    const ringing = (t < 0.42) || (t > 0.62 && t < 1.04)
+    this.phone.gain.gain.setTargetAtTime(ringing ? S.ringGain * (s.indoors ? 0.7 : 1) : 0, now, 0.01)
+
+    // heartbeat and breathing
+    this.heart = lerp(this.heart, s.heartbeat, 1 - Math.exp(-3 * dt))
+    if (this.heart > 0.03) {
+      const bpm = lerp(S.heartbeatBaseBpm, S.heartbeatMaxBpm, this.heart)
+      this.beatTimer -= dt
+      if (this.beatTimer <= 0) {
+        this.beatTimer += 60 / bpm
+        this.beat(this.heart)
+      }
+    } else {
+      this.beatTimer = 0
+    }
+    this.breathLevel = lerp(this.breathLevel, s.breath, 1 - Math.exp(-4 * dt))
+    this.breath.lfo.frequency.setTargetAtTime(lerp(0.7, 1.6, this.breathLevel), now, 0.3)
+    const bg = 0.35 * this.breathLevel
+    this.breath.gain.gain.setTargetAtTime(bg, now, 0.2)
+    this.breath.lfoGain.gain.setTargetAtTime(bg, now, 0.2)
+
+    // random events
+    this.nextEvent -= dt
+    if (this.nextEvent <= 0) {
+      this.nextEvent = lerp(S.eventMinSeconds, S.eventMaxSeconds, this.rnd())
+      const r = this.rnd()
+      if (r < 0.38) this.owl()
+      else if (r < 0.62) this.crow()
+      else if (r < 0.88) this.creak()
+      else this.snap()
+    }
+  }
+
+  // ---- one-shots --------------------------------------------------------------------------
+
+  private out(pan = 0, lowpass = 20000): AudioNode {
+    const ctx = this.ctx!
+    const p = ctx.createStereoPanner()
+    p.pan.value = pan
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = lowpass
+    lp.connect(p).connect(this.master)
+    return lp
+  }
+
+  private env(g: GainNode, t0: number, attack: number, peak: number, decay: number): void {
+    g.gain.setValueAtTime(0.0001, t0)
+    g.gain.linearRampToValueAtTime(peak, t0 + attack)
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay)
+  }
+
+  private burst(t0: number, dur: number, peak: number, filter: BiquadFilterType, freq: number, q: number, dest: AudioNode, attack = 0.005): void {
+    const ctx = this.ctx!
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    const f = ctx.createBiquadFilter()
+    f.type = filter
+    f.frequency.value = freq
+    f.Q.value = q
+    const g = ctx.createGain()
+    this.env(g, t0, attack, peak, dur)
+    src.connect(f).connect(g).connect(dest)
+    src.start(t0, this.rnd() * 2, dur + attack + 0.05)
+  }
+
+  private thump(t0: number, f0: number, f1: number, dur: number, peak: number, dest: AudioNode): void {
+    const ctx = this.ctx!
+    const o = ctx.createOscillator()
+    o.frequency.setValueAtTime(f0, t0)
+    o.frequency.exponentialRampToValueAtTime(f1, t0 + dur)
+    const g = ctx.createGain()
+    this.env(g, t0, 0.004, peak, dur)
+    o.connect(g).connect(dest)
+    o.start(t0)
+    o.stop(t0 + dur + 0.05)
+  }
+
+  /** A footstep on `surface`; louder and sharper when running. */
+  footstep(surface: Surface, running: boolean): void {
+    const ctx = this.ctx
+    if (!ctx || ctx.state !== 'running') return
+    const t = ctx.currentTime + 0.005
+    const v = S.footstepGain * (running ? 1.0 : 0.62) * (0.85 + this.rnd() * 0.3)
+    const dest = this.out((this.rnd() - 0.5) * 0.2)
+    const j = 0.88 + this.rnd() * 0.25
+    switch (surface) {
+      case 'grass':
+        this.burst(t, 0.13, 0.5 * v, 'lowpass', 900 * j, 0.7, dest, 0.012)
+        this.burst(t, 0.07, 0.18 * v, 'highpass', 3500, 0.7, dest, 0.01)
+        this.thump(t, 95 * j, 48, 0.1, 0.5 * v, dest)
+        break
+      case 'gravel':
+        for (let i = 0; i < 4; i++) this.burst(t + i * 0.022, 0.05 + this.rnd() * 0.04, 0.5 * v, 'bandpass', (2400 + this.rnd() * 2400) * j, 1.2, dest, 0.002)
+        this.thump(t, 110 * j, 55, 0.09, 0.35 * v, dest)
+        break
+      case 'stone':
+        this.burst(t, 0.045, 0.7 * v, 'bandpass', 1900 * j, 1.5, dest, 0.001)
+        this.thump(t, 150 * j, 70, 0.11, 0.55 * v, dest)
+        this.burst(t + 0.05, 0.22, 0.12 * v, 'bandpass', 900, 3, dest, 0.01) // a touch of room
+        break
+      case 'water':
+        this.burst(t, 0.3, 0.55 * v * 1.25, 'lowpass', 1500 * j, 0.6, dest, 0.02)
+        this.burst(t + 0.02, 0.18, 0.4 * v, 'highpass', 2600, 0.8, dest, 0.01)
+        this.thump(t, 330 * j, 150, 0.14, 0.4 * v, dest)
+        this.thump(t + 0.09, 480, 240, 0.1, 0.18 * v, dest)
+        break
+    }
+  }
+
+  flashlightClick(on: boolean): void {
+    const ctx = this.ctx
+    if (!ctx || ctx.state !== 'running') return
+    const t = ctx.currentTime
+    const dest = this.out(0.1)
+    this.burst(t, 0.03, 0.55, 'highpass', 2500, 0.8, dest, 0.001)
+    this.thump(t, on ? 1500 : 900, on ? 700 : 350, 0.035, 0.3, dest)
+    this.burst(t + 0.045, 0.025, 0.3, 'bandpass', 3200, 2, dest, 0.001)
+  }
+
+  /** A single dull knock for UI feedback (locked slot, closed door). */
+  knock(): void {
+    const ctx = this.ctx
+    if (!ctx || ctx.state !== 'running') return
+    this.thump(ctx.currentTime, 130, 60, 0.12, 0.35, this.out())
+  }
+
+  private beat(intensity: number): void {
+    const ctx = this.ctx!
+    const t = ctx.currentTime + 0.01
+    const v = 0.35 + intensity * 0.65
+    const dest = this.out(0, 400)
+    this.thump(t, 62, 38, 0.16, 0.9 * v, dest)
+    this.thump(t + 0.17, 54, 34, 0.14, 0.62 * v, dest)
+  }
+
+  private owl(): void {
+    const ctx = this.ctx!
+    const t = ctx.currentTime + 0.05
+    const pan = (this.rnd() - 0.5) * 1.6
+    const dest = this.out(pan, 1500)
+    const hoots = this.rnd() < 0.5 ? [0, 0.55] : [0, 0.4, 1.2]
+    hoots.forEach((dt, i) => {
+      const f = 360 - i * 25
+      const o = ctx.createOscillator()
+      o.type = 'sine'
+      o.frequency.setValueAtTime(f * 1.12, t + dt)
+      o.frequency.exponentialRampToValueAtTime(f, t + dt + 0.12)
+      o.frequency.exponentialRampToValueAtTime(f * 0.9, t + dt + 0.4)
+      const vib = ctx.createOscillator()
+      vib.frequency.value = 7
+      const vg = ctx.createGain()
+      vg.gain.value = 5
+      vib.connect(vg).connect(o.frequency)
+      const g = ctx.createGain()
+      this.env(g, t + dt, 0.06, 0.22, 0.38)
+      o.connect(g).connect(dest)
+      vib.start(t + dt)
+      o.start(t + dt)
+      o.stop(t + dt + 0.55)
+      vib.stop(t + dt + 0.55)
+    })
+  }
+
+  private crow(): void {
+    const ctx = this.ctx!
+    const t = ctx.currentTime + 0.05
+    const dest = this.out((this.rnd() - 0.5) * 1.8, 2600)
+    const n = 2 + Math.floor(this.rnd() * 3)
+    for (let i = 0; i < n; i++) {
+      const t0 = t + i * (0.32 + this.rnd() * 0.08)
+      const o = ctx.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.setValueAtTime(620, t0)
+      o.frequency.exponentialRampToValueAtTime(380, t0 + 0.2)
+      const f = ctx.createBiquadFilter()
+      f.type = 'bandpass'
+      f.frequency.value = 1100
+      f.Q.value = 2.5
+      const g = ctx.createGain()
+      this.env(g, t0, 0.015, 0.16, 0.2)
+      o.connect(f).connect(g).connect(dest)
+      o.start(t0)
+      o.stop(t0 + 0.28)
+    }
+  }
+
+  private creak(): void {
+    const ctx = this.ctx!
+    const t = ctx.currentTime + 0.05
+    const dest = this.out((this.rnd() - 0.5) * 1.6, 1800)
+    const dur = 0.9 + this.rnd() * 1.1
+    const o = ctx.createOscillator()
+    o.type = 'sawtooth'
+    const f0 = 90 + this.rnd() * 90
+    o.frequency.setValueAtTime(f0, t)
+    o.frequency.linearRampToValueAtTime(f0 * (0.6 + this.rnd() * 0.9), t + dur)
+    const am = ctx.createOscillator()
+    am.frequency.value = 18 + this.rnd() * 30
+    const amg = ctx.createGain()
+    amg.gain.value = 0.5
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.value = 600 + this.rnd() * 600
+    bp.Q.value = 6
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.linearRampToValueAtTime(0.1, t + dur * 0.3)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+    am.connect(amg).connect(g.gain)
+    o.connect(bp).connect(g).connect(dest)
+    o.start(t)
+    am.start(t)
+    o.stop(t + dur + 0.1)
+    am.stop(t + dur + 0.1)
+  }
+
+  private snap(): void {
+    const ctx = this.ctx!
+    const t = ctx.currentTime + 0.05
+    const dest = this.out((this.rnd() - 0.5) * 1.8, 3000)
+    this.burst(t, 0.05, 0.5, 'bandpass', 1400, 1.2, dest, 0.001)
+    this.thump(t, 220, 90, 0.08, 0.3, dest)
+    this.burst(t + 0.12, 0.3, 0.1, 'lowpass', 600, 0.6, dest, 0.02)
+  }
+}

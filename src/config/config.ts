@@ -1,0 +1,242 @@
+/**
+ * CONFIG — every tunable number in Hollowmere. The block down to the "PHASE 1 ADDITIONS"
+ * marker is the exact (updated) master-prompt CONFIG; the sections after it tune the build.
+ */
+export const CONFIG = {
+  world: {
+    width: 320,
+    depth: 180,
+    eyeHeight: 1.7,
+    walkSpeed: 4.0,
+    runSpeed: 7.0,
+    runStaminaSeconds: 5.0,
+    staminaRecoverySeconds: 2.5,
+    maxPixelRatio: 2,
+    fogDensity: 0.024,
+  },
+  landmarks: {
+    lake: { xPct: 15, yPct: 83, x: -112, z: 59 },
+    bridge: { xPct: 33, yPct: 70, x: -54, z: 36 },
+    fountain: { xPct: 45, yPct: 50, x: -16, z: 0 },
+    hauntedHouse: { xPct: 24, yPct: 22, x: -83, z: -50 },
+    graveyard: { xPct: 69, yPct: 46, x: 61, z: -7 },
+    church: { xPct: 85, yPct: 20, x: 112, z: -54 },
+    sewageGrate: { xPct: 65, yPct: 64, x: 48, z: 25 },
+  },
+  audio: {
+    walkHearRadius: 10,
+    runHearRadius: 28,
+    heartbeatNearRadius: 22,
+  },
+  caretaker: {
+    patrolSpeed: 2.2,
+    chaseSpeed: 5.5,
+    searchDurationSeconds: 8.0,
+    sightRange: 18,
+    closeRange: 3.5,
+  },
+  coins: {
+    totalGoldCoins: 5, // 3 at fountain + 2 in haunted house cellar chest
+    fountainGoldCoins: 3,
+    houseGoldCoins: 2,
+    costPerCallAttempt: 1,
+    totalElementalCoins: 5,
+    cooldownsSeconds: {
+      coin_water: 18,
+      coin_earth: 22,
+      coin_ember: 20,
+      coin_air: 16,
+      coin_bell: 25,
+    },
+    activeDurationSeconds: {
+      coin_water: 6,
+      coin_earth: 7,
+      coin_ember: 6,
+      coin_air: 5,
+      coin_bell: 5,
+    },
+  },
+  holyRay: {
+    chargeDurationSeconds: 4.0,
+    waveIntervalSeconds: 6.0, // Monsters attack one by one after Holy Ray / Coin pickup
+  },
+  call: {
+    familyAnswerChance: 1.0,
+    familyArrivalSeconds: 50,
+    friendAnswerChance: 0.65,
+    friendArrivalSeconds: 35,
+    boothShieldActiveDuringCall: true,
+  },
+  ui: {
+    fonts: {
+      displayWarning: "Creepster",
+      bodyTypewriter: "Special Elite",
+    },
+    typewriterLineDelayMs: 450,
+    subtitleFadeMs: 600,
+  },
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 1 ADDITIONS. Everything above this line is the exact master-prompt
+  // CONFIG and must not be altered. Everything below tunes the Phase 1 build.
+  // ───────────────────────────────────────────────────────────────────────────
+  player: {
+    radius: 0.4,
+    acceleration: 34,
+    deceleration: 44,
+    exhaustedResumeFraction: 0.3, // stamina fraction needed again after running dry
+    wadeSpeedMultiplier: 0.62,
+    strideWalk: 1.9, // metres per footstep
+    strideRun: 1.45,
+    bobWalk: 0.035,
+    bobRun: 0.065,
+    pitchLimit: 1.35,
+    mouseSensitivity: 0.0022,
+    gamepadLookSpeed: 2.7, // radians per second at full stick
+    touchLookSensitivity: 0.0052,
+    gamepadDeadzone: 0.18,
+    stepHz: 60,
+  },
+  camera: { fov: 72, near: 0.08, far: 125 },
+  intro: {
+    seconds: 5.2, // wake-up animation length
+    frozenSeconds: 2.8, // controls locked while the player wakes
+    startEyeHeight: 0.42,
+    startPitch: -0.55,
+    subtitleDelaySeconds: 2.2,
+    subtitleHoldSeconds: 6.5,
+    actCardDelaySeconds: 0.4,
+    actCardSeconds: 3.6,
+    objectiveDelaySeconds: 8.5,
+  },
+  flashlight: {
+    intensity: 150,
+    distance: 44,
+    angle: 0.46,
+    penumbra: 0.6,
+    decay: 1.5,
+    color: 0xffe3b0,
+    lag: 11, // higher = beam follows the camera more tightly
+    flickerChancePerSecond: 0.05,
+    flickerSeconds: 0.22,
+    shadowMapSize: 1024,
+    batteryDrainSeconds: 420, // full charge lasts this long with the light on
+    batteryRechargeSeconds: 700, // slow trickle back while it is switched off (no battery pickups in Phase 1)
+    lowBatteryFraction: 0.2, // light starts to stutter below this
+    batteryReenableFraction: 0.08, // after running dry it needs this much before it works again
+  },
+  lighting: {
+    fogColor: 0x070b12,
+    hemiSky: 0x2b3d66,
+    hemiGround: 0x0b0e12,
+    hemiIntensity: 0.85,
+    moonColor: 0x8397cf,
+    moonIntensity: 0.9,
+    exposure: 1.12,
+    lampColor: 0xffb25e,
+    lampIntensity: 26,
+    lampDistance: 15,
+    starCount: 700,
+  },
+  terrain: {
+    seed: 1337,
+    margin: 48, // terrain and forest extend this far beyond the world rectangle
+    cell: 2, // terrain grid cell size in world units
+    landBase: 0.32,
+    landAmplitude: 1.0,
+    landBump: 0.12,
+    waterLevel: 0,
+    floorDepth: -2.3,
+    deepBlockHeight: -0.55, // terrain lower than this is deep water and blocks the player
+    riverPct: [[-2, 38], [8, 44], [17, 50], [25, 57], [30, 64], [33, 70], [37, 75], [43, 83], [52, 91], [58, 102]],
+    riverDeepHalfWidth: 3.5,
+    riverBankOuter: 8,
+    lake: { cx: -112, cz: 74, rx: 46, rz: 14, deepN: 0.72, shoreN: 1.06, wobble: 0.22 },
+    channelPct: [[22, 86], [30, 83], [36, 80], [40, 79]],
+    channelDeepHalfWidth: 2.6,
+    channelBankOuter: 6.5,
+    pathWidth: 3.2,
+    plazaRadius: 8.5,
+    pathsPct: {
+      houseToFountain: [[24, 27], [28, 34], [35, 41], [42, 47], [45, 50]],
+      fountainToBridge: [[45, 52], [41, 58], [37, 64], [34, 69]],
+      fountainToGraveyard: [[47, 50], [55, 48], [62, 46.5]],
+      fountainToChurch: [[48, 47], [54, 40], [62, 33], [72, 30], [80, 27], [85, 24]],
+    },
+    flatten: {
+      fountain: { inner: 11, outer: 18 },
+      hauntedHouse: { inner: 18, outer: 28 },
+      graveyard: { inner: 26, outer: 36 },
+      church: { inner: 22, outer: 32 },
+    },
+    flatHeight: 0.3,
+  },
+  bridge: {
+    length: 24,
+    deckHalfWidth: 1.7,
+    parapetWidth: 0.6,
+    baseY: 0.3,
+    hump: 2.3,
+    thickness: 0.6,
+    archRx: 5,
+    archRy: 4.0,
+    archCy: -2.2,
+  },
+  forest: {
+    seed: 9021,
+    cell: 3.4,
+    chunk: 48,
+    edgeFull: 14, // within this distance of the world edge the forest is solid
+    edgeFade: 46, // forest thins out to the interior density by this distance
+    edgeChance: 0.82,
+    interiorChance: 0.06,
+    trunkRadius: 0.5,
+    deadTreeChance: 0.1,
+    clampInset: 12, // invisible limit inside the forest band
+    scaleMin: 0.85,
+    scaleMax: 1.7,
+    swayAmount: 0.05,
+  },
+  soundscape: {
+    masterVolume: 0.9,
+    windGain: 0.5,
+    droneGain: 0.16,
+    waterGain: 0.32,
+    footstepGain: 0.5,
+    ringGain: 0.85,
+    ringRefDistance: 7,
+    ringRolloff: 0.9,
+    ringCycleSeconds: 3.4, // one double-ring every N seconds
+    heartbeatBaseBpm: 62,
+    heartbeatMaxBpm: 150,
+    breathStaminaFraction: 0.28, // laboured breathing below this stamina
+    eventMinSeconds: 14,
+    eventMaxSeconds: 38,
+  },
+  interaction: { range: 2.6, facingDot: 0.55 },
+  prologue: {
+    fadeInMs: 1400, // each line fades in
+    secondsPerCharacter: 0.038, // reading time added to every line
+    minHoldSeconds: 1.8,
+    titleSeconds: 2.6,
+    endHoldSeconds: 1.6,
+    skipAfterSeconds: 1.0,
+  },
+  atmosphere: {
+    mistCount: 110,
+    mistRadius: 46,
+    mistOpacity: 0.16,
+    leafCount: 90,
+    leafRadius: 34,
+    leafFallSpeed: 0.9,
+    rippleCount: 14,
+  },
+  hud: { locationTitleSeconds: 3.2, staminaHideDelaySeconds: 1.4 },
+  render: {
+    dynamicResolution: true,
+    slowFrameMs: 22,
+    fastFrameMs: 15.5,
+    minPixelRatio: 1,
+    adjustWindowSeconds: 2,
+  },
+};

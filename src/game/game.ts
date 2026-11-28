@@ -1,291 +1,427 @@
 import * as THREE from 'three'
-import type { Audio } from '../engine/audio'
-import type { Input } from '../engine/input'
-import { Physics, RAPIER } from '../engine/physics'
-import type { Renderer } from '../engine/renderer'
-import type { Quality } from '../engine/save'
-import { FollowCamera } from './camera'
-import { Collectibles } from './collectibles'
-import { CONFIG } from './config'
-import { tuning } from './tuning'
-import { Drones } from './drones'
-import { Effects } from './fx'
-import { Player, type PlayerEvent } from './player'
-import { collect, createRun, damage, tick, type RunState } from './rules'
-import { World } from './world'
+import { CONFIG } from '../config/config'
+import { STORY } from '../config/story'
+import { UI_TEXT } from '../config/ui-text'
+import { clamp, smoothstep } from '../core/util'
+import { GameLoop } from '../engine/loop'
+import { AudioEngine } from './audio'
+import { Controls, type FrameInput } from './controls'
+import { Flashlight } from './flashlight'
+import { Interactions } from './items'
+import { MapScreen } from './map'
+import { Player, type MoveIntent } from './player'
+import { Ui } from './ui'
+import { createWorld, type World } from './world/world'
+import { landmarkRegionAt, waterProximity } from './world/terrain'
 
-export type Mode = 'attract' | 'playing' | 'paused' | 'ended'
-export type Hint = 'move' | 'look' | 'jump' | 'dash' | 'cores'
-export type Compass = { angle: number; distance: number; rise: number }
+export type GameState = 'title' | 'prologue' | 'intro' | 'playing'
 
-export type GameHooks = {
-  popup(text: string, screen: { x: number; y: number }, kind: 'score' | 'hurt'): void
-  hurt(): void
-  hint(hint: Hint | null): void
-  /** The first-run tutorial reached its last step. */
-  tutorialDone(): void
-  end(run: RunState): void
-}
+const LM = CONFIG.landmarks
+const IDLE: MoveIntent = { moveX: 0, moveY: 0, run: false }
 
 /**
- * One playable scene: owns world, physics, player, camera, enemies and the run rules, and
- * translates simulation events into audio, particles and UI hooks. `main.ts` drives it from the
- * fixed-step loop; the UI never reaches inside.
+ * The whole game: renderer, camera, world, player, flashlight, audio, HUD, map. It owns the state
+ * machine (title -> prologue -> intro -> playing) and a pause overlay that sits on top of it.
  */
 export class Game {
-  mode: Mode = 'attract'
-  run: RunState
-  reducedMotion = false
-  private readonly physics: Physics
-  private readonly world: World
-  private readonly player: Player
-  private readonly cam: FollowCamera
-  private readonly cores: Collectibles
-  private readonly drones: Drones
-  private readonly fx = new Effects()
-  private simTime = 0
-  private time = 0
-  private tutorial: Hint | null = null
-  private tutorialLook = 0
-  private tutorialStart = new THREE.Vector3()
-  private readonly down = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+  readonly renderer: THREE.WebGLRenderer
+  readonly camera: THREE.PerspectiveCamera
+  readonly world: World
+  readonly player: Player
+  readonly controls: Controls
+  readonly flashlight: Flashlight
+  readonly audio = new AudioEngine()
+  readonly map: MapScreen
+  readonly interactions = new Interactions()
+  readonly loop: GameLoop
+  state: GameState = 'title'
+  paused = false
+  time = 0
+  /** Fixed-step interpolation state. */
+  private prev = { x: 0, z: 0, eye: 0 }
+  private cur = { x: 0, z: 0, eye: 0 }
+  private frame: FrameInput | null = null
+  private intent: MoveIntent = IDLE
+  private introT = 0
+  private introTimers: number[] = []
+  private region: string | null = 'lake'
+  private maxPR: number
+  private pr: number
+  private perf = { acc: 0, n: 0, since: 0 }
+  private wasLocked = false
+  private pausedAt = -1
+  private spawnYaw: number
+  private lastHeartbeat = 0
+  private lastBreath = 0
+  private disposed = false
 
-  constructor(
-    private readonly renderer: Renderer,
-    private readonly input: Input,
-    private readonly audio: Audio,
-    private readonly hooks: GameHooks,
-  ) {
-    this.physics = new Physics(CONFIG.player.gravity)
-    this.world = new World(this.physics, renderer.shadowMapSize)
-    this.player = new Player(this.physics, this.world.spawn, this.world.movers)
-    this.cam = new FollowCamera(this.physics, this.player.collider)
-    this.cores = new Collectibles(this.world.coreSpots)
-    this.drones = new Drones(this.physics, this.world.droneRoutes)
-    this.world.scene.add(this.player.root, this.player.shadowMesh, this.cores.group, this.drones.group, this.fx.mesh)
-    this.run = createRun(this.cores.total)
-    this.cam.reset(this.world.spawn, 0.6)
+  constructor(readonly canvas: HTMLCanvasElement, readonly ui: Ui, readonly uiRoot: HTMLElement) {
+    const R = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }))
+    this.maxPR = Math.min(window.devicePixelRatio || 1, CONFIG.world.maxPixelRatio)
+    this.pr = this.maxPR
+    R.setPixelRatio(this.pr)
+    R.outputColorSpace = THREE.SRGBColorSpace
+    R.toneMapping = THREE.ACESFilmicToneMapping
+    R.toneMappingExposure = CONFIG.lighting.exposure
+    R.shadowMap.enabled = true
+    R.shadowMap.type = THREE.PCFShadowMap
+    R.setClearColor(CONFIG.lighting.fogColor)
+    this.camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, CONFIG.camera.near, CONFIG.camera.far)
+    this.camera.rotation.order = 'YXZ'
+
+    this.world = createWorld()
+    this.world.scene.add(this.camera)
+    const sp = this.world.anchors.spawn
+    const br = LM.bridge
+    this.spawnYaw = Math.atan2(-(br.x - sp.x), -(br.z - sp.z))
+    this.player = new Player(this.world, sp.x, sp.z, this.spawnYaw)
+    this.snapPrev()
+    this.flashlight = new Flashlight(this.world.scene)
+    this.controls = new Controls(canvas, uiRoot)
+    this.controls.enabled = false
+    this.map = new MapScreen(uiRoot)
+    this.registerPlaceholders()
+
+    this.loop = new GameLoop({
+      beforeFrame: dt => this.beforeFrame(dt),
+      step: dt => this.step(dt),
+      render: (alpha, dt) => this.render(alpha, dt),
+    }, CONFIG.player.stepHz)
+
+    window.addEventListener('resize', this.onResize)
+    document.addEventListener('visibilitychange', this.onVisibility)
+    document.addEventListener('pointerlockchange', this.onLockChange)
+    canvas.addEventListener('mousedown', this.onCanvasDown)
+    this.onResize()
   }
 
-  get camera(): THREE.PerspectiveCamera {
-    return this.cam.camera
+  /** Compile every shader (flashlight lit and unlit) so nothing hitches on first use. */
+  async warmUp(): Promise<void> {
+    this.placeCamera(1)
+    this.flashlight.light.visible = true
+    this.flashlight.light.intensity = 1
+    try {
+      await this.renderer.compileAsync(this.world.scene, this.camera)
+    } catch {
+      /* compile is only a warm-up */
+    }
+    this.renderer.render(this.world.scene, this.camera)
+    this.flashlight.light.visible = false
+    this.flashlight.light.intensity = 0
+    this.renderer.render(this.world.scene, this.camera)
   }
 
-  /** Begin (or restart) a run. `tutorial` shows first-time control hints. */
-  start(tutorial: boolean): void {
-    tuning.activate('run')
-    this.cores.reset()
-    this.fx.clear()
-    this.player.teleport(this.world.spawn)
-    this.player.facing = 0
-    this.cam.pitch = 0.42
-    this.cam.reset(this.world.spawn, 0)
-    this.run = { ...createRun(this.cores.total), unranked: tuning.unranked }
-    this.mode = 'playing'
-    this.input.endFrame()
-    this.input.takeLook()
-    this.tutorial = tutorial ? 'move' : null
-    this.tutorialLook = 0
-    this.tutorialStart.copy(this.world.spawn)
-    this.hooks.hint(this.tutorial)
+  start(): void {
+    this.ui.setVignette(0.45, 0)
+    this.loop.start()
+  }
+
+  // ---- title / prologue / intro -------------------------------------------------------------
+  /** Called inside the "Click to begin" gesture: unlock audio, grab the pointer, run the prologue. */
+  begin(): void {
+    if (this.state !== 'title') return
+    this.audio.unlock()
+    this.audio.setMasterVolume(CONFIG.soundscape.masterVolume)
+    if (!this.controls.touchActive) this.controls.lockPointer()
+    this.state = 'prologue'
+    void this.ui.playPrologue().then(() => this.startIntro())
+  }
+
+  private startIntro(): void {
+    if (this.disposed || this.state !== 'prologue') return
+    this.state = 'intro'
+    this.introT = 0
+    this.player.place(this.world.anchors.spawn.x, this.world.anchors.spawn.z, this.spawnYaw)
+    this.player.pitch = 0
+    this.snapPrev()
+    this.ui.setHudVisible(true)
+    this.ui.setObjective('')
+    this.ui.setEyelid(0)
+    if (this.controls.touchActive) this.controls.setTouchVisible(true)
+    const I = CONFIG.intro
+    const A = STORY.acts[0]!
+    const opening = (A as { openingSubtitle?: string }).openingSubtitle ?? ''
+    const at = (sec: number, fn: () => void) => this.introTimers.push(window.setTimeout(fn, sec * 1000))
+    at(I.actCardDelaySeconds, () => this.ui.showActCard(A.actNumber, A.title, I.actCardSeconds))
+    at(I.subtitleDelaySeconds + I.actCardSeconds * 0.6, () => this.ui.showSubtitle(opening, I.subtitleHoldSeconds))
+    at(I.objectiveDelaySeconds + I.actCardSeconds * 0.6, () => this.ui.setObjective(A.objective))
+  }
+
+  /** Skip straight to play (used by tests and by the dev hook). */
+  skipToPlaying(): void {
+    for (const t of this.introTimers) clearTimeout(t)
+    this.introTimers = []
+    if (this.state === 'title') this.begin()
+    this.ui.abortPrologue()
+    this.ui.setHudVisible(true)
+    this.ui.setObjective(STORY.hud.defaultObjective)
+    this.ui.setEyelid(1)
+    this.introT = CONFIG.intro.seconds + 1
+    this.state = 'playing'
+    this.controls.enabled = true
+  }
+
+  // ---- pause ---------------------------------------------------------------------------------
+  private get canPause(): boolean {
+    return this.state === 'intro' || this.state === 'playing'
   }
 
   pause(): void {
-    if (this.mode === 'playing') this.mode = 'paused'
+    if (this.paused || !this.canPause) return
+    this.paused = true
+    this.pausedAt = performance.now()
+    this.loop.paused = true
+    this.audio.setPaused(true)
+    this.map.close()
+    this.controls.unlockPointer()
+    this.ui.showPause(() => this.resume())
   }
 
   resume(): void {
-    if (this.mode !== 'paused') return
-    this.mode = 'playing'
-    this.input.endFrame()
-    this.input.takeLook()
+    if (!this.paused) return
+    this.paused = false
+    this.pausedAt = performance.now()
+    this.loop.paused = false
+    this.loop.resetAccumulator()
+    this.audio.setPaused(false)
+    this.ui.hidePause()
+    if (!this.controls.touchActive) this.controls.lockPointer()
   }
 
-  toTitle(): void {
-    this.mode = 'attract'
-    this.hooks.hint(null)
+  private readonly onVisibility = (): void => {
+    if (document.hidden) this.pause()
+  }
+  private readonly onLockChange = (): void => {
+    const locked = document.pointerLockElement === this.canvas
+    if (this.wasLocked && !locked && this.canPause && !this.paused) this.pause()
+    this.wasLocked = locked
+  }
+  private readonly onCanvasDown = (): void => {
+    if (this.paused || !this.canPause || this.controls.touchActive) return
+    if (document.pointerLockElement !== this.canvas) this.controls.lockPointer()
+  }
+  private readonly onResize = (): void => {
+    const w = window.innerWidth
+    const h = window.innerHeight
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / Math.max(1, h)
+    this.camera.updateProjectionMatrix()
   }
 
-  setQuality(quality: Quality): void {
-    this.renderer.applyQuality(quality)
-    const size = this.renderer.shadowMapSize
-    const shadow = this.world.sun.shadow
-    shadow.map?.dispose()
-    shadow.map = null
-    shadow.mapSize.set(size, size)
-    // Shadow support is compiled into shaders: recompile after toggling shadows at runtime.
-    this.world.scene.traverse(obj => {
-      const material = (obj as THREE.Mesh).material
-      for (const m of Array.isArray(material) ? material : material ? [material] : []) m.needsUpdate = true
+  // ---- placeholder interactables (Phase 1) ---------------------------------------------------
+  /**
+   * Phase 1 has no keys or puzzles, but E and the "Press E" prompt must exist. These four doors and
+   * the boat post take the prompt and answer with a knock. Phase 2 replaces them.
+   */
+  private registerPlaceholders(): void {
+    const A = this.world.anchors
+    const spots: Array<[string, { x: number; z: number }]> = [
+      ['church-door', A.church.door],
+      ['house-door', A.house.door],
+      ['crypt-door', A.graveyard.cryptDoor],
+      ['boat-post', A.lake.post],
+    ]
+    for (const [id, p] of spots) {
+      this.interactions.register({
+        id,
+        x: p.x,
+        z: p.z,
+        radius: 2.6,
+        prompt: () => this.ui.promptFor(this.frame?.method ?? 'keyboard'),
+        onUse: () => {
+          this.audio.knock()
+          this.ui.showToast(UI_TEXT.nothingHappens)
+        },
+      })
+    }
+  }
+
+  // ---- per-frame input -----------------------------------------------------------------------
+  private beforeFrame(dt: number): void {
+    const f = (this.frame = this.controls.poll(dt))
+    this.ui.setInputMethod(f.method)
+    const now = performance.now()
+    if (f.pause && this.canPause && now - this.pausedAt > 250) {
+      if (this.paused) this.resume()
+      else this.pause()
+    }
+    if (this.paused || !this.canPause) {
+      this.intent = IDLE
+      return
+    }
+    this.intent = f.move
+    const p = this.player
+    p.yaw += f.lookYaw
+    p.pitch = clamp(p.pitch + f.lookPitch, -CONFIG.player.pitchLimit, CONFIG.player.pitchLimit)
+    if (f.map) this.map.toggle()
+    else if (f.anyPress && this.map.isOpen && f.skip) this.map.close()
+    if (f.flashlight) this.audio.flashlightClick(this.flashlight.toggle())
+    if (f.interact) this.interactions.use()
+    if (f.coinSlot) this.ui.pressSlot(f.coinSlot)
+  }
+
+  // ---- fixed step ----------------------------------------------------------------------------
+  private step(dt: number): void {
+    this.prev = this.cur
+    if (this.canPause) this.player.update(dt, this.controls.enabled ? this.intent : IDLE)
+    this.cur = { x: this.player.x, z: this.player.z, eye: this.player.eyeY + this.player.bobY }
+    const s = this.player.step
+    if (s) this.audio.footstep(s.surface, s.running)
+  }
+
+  private snapPrev(): void {
+    const p = this.player
+    this.cur = { x: p.x, z: p.z, eye: p.eyeY + p.bobY }
+    this.prev = this.cur
+  }
+
+  private placeCamera(alpha: number): void {
+    const c = this.camera
+    const a = this.prev
+    const b = this.cur
+    const p = this.player
+    let eye = a.eye + (b.eye - a.eye) * alpha
+    let pitch = p.pitch
+    let roll = p.bobX * 0.6
+    if (this.state === 'title' || this.state === 'prologue') {
+      // slow idle drift while the title is up
+      const t = this.time
+      c.position.set(a.x, a.eye, a.z)
+      c.rotation.set(Math.sin(t * 0.21) * 0.025, p.yaw + Math.sin(t * 0.13) * 0.07, 0)
+      return
+    }
+    if (this.state === 'intro') {
+      const I = CONFIG.intro
+      const e = 1 - Math.pow(1 - clamp(this.introT / I.seconds, 0, 1), 3)
+      eye -= (1 - e) * (CONFIG.world.eyeHeight - I.startEyeHeight)
+      pitch += I.startPitch * (1 - e)
+      roll += Math.sin(this.introT * 2.1) * 0.05 * (1 - e)
+    }
+    c.position.set(a.x + (b.x - a.x) * alpha, eye, a.z + (b.z - a.z) * alpha)
+    c.rotation.set(pitch, p.yaw, roll)
+  }
+
+  // ---- render --------------------------------------------------------------------------------
+  private render(alpha: number, dt: number): void {
+    if (!this.paused) {
+      this.time += dt
+      this.tickIntro(dt)
+      this.placeCamera(alpha)
+      this.world.update(this.time, dt, this.camera.position)
+      this.flashlight.update(dt, this.camera)
+      this.updateHud(dt)
+      this.updateAudio(dt)
+    }
+    this.map.update(dt, this.player.x, this.player.z, this.player.yaw)
+    this.renderer.render(this.world.scene, this.camera)
+    this.adaptResolution(dt)
+  }
+
+  private tickIntro(dt: number): void {
+    if (this.state === 'title' || this.state === 'prologue') return
+    if (this.state === 'intro') {
+      this.introT += dt
+      const I = CONFIG.intro
+      // eyelids: a first heavy blink, a half-open flutter, then wide open
+      const t = this.introT
+      let open = 0
+      if (t > 0.5) open = smoothstep(0.5, 1.1, t) * 0.34
+      if (t > 1.3) open = 0.34 - smoothstep(1.3, 1.55, t) * 0.26 + smoothstep(1.55, I.frozenSeconds, t) * 0.92
+      this.ui.setEyelid(clamp(open, 0, 1))
+      if (t >= I.frozenSeconds && !this.controls.enabled) this.controls.enabled = true
+      if (t >= I.seconds) {
+        this.state = 'playing'
+        this.ui.setEyelid(1)
+      }
+    }
+  }
+
+  private updateHud(dt: number): void {
+    const p = this.player
+    const b = this.flashlight.battery
+    this.ui.setBattery(b.charge, b.on, b.low)
+    this.ui.setStamina(p.stamina, p.exhausted, this.time)
+    // edge vignette: steady dark edges, pulsing with the heart
+    const fear = Math.max(this.lastHeartbeat, p.exhausted ? 0.5 : 0)
+    const bpm = 62 + fear * 80
+    const beat = Math.max(0, Math.sin(this.time * Math.PI * 2 * (bpm / 60)))
+    const idle = 0.12 + 0.08 * Math.sin(this.time * 0.9)
+    this.ui.setVignette(0.42 + (1 - p.stamina) * 0.25 + (b.low && b.on ? 0.1 : 0), idle + fear * beat * 0.9)
+    // which interactable (if any) is in reach
+    if (this.state === 'playing') {
+      const fw = p.forward
+      this.interactions.update({ x: p.x, z: p.z, fx: fw.x, fz: fw.z })
+      this.ui.setPrompt(this.interactions.prompt())
+    } else {
+      this.ui.setPrompt(null)
+    }
+    // location titles
+    const r = landmarkRegionAt(p.x, p.z)
+    const key = r ? r.key : null
+    if (key !== this.region) {
+      this.region = key
+      if (r && this.state === 'playing') {
+        const mark = STORY.mapMarks.find(m => m.id === r.markId)
+        if (mark) this.ui.showLocation(mark.place)
+      }
+    }
+    void dt
+  }
+
+  private updateAudio(dt: number): void {
+    const p = this.player
+    const S = CONFIG.soundscape
+    const tired = p.stamina < S.breathStaminaFraction
+    this.lastBreath = tired || p.exhausted ? clamp(1 - p.stamina / S.breathStaminaFraction, 0.25, 1) : p.running ? 0.3 : 0
+    this.lastHeartbeat = p.running || p.stamina < 0.7 ? clamp((1 - p.stamina) * 1.1, 0, 1) : 0
+    this.audio.update(dt, {
+      x: this.camera.position.x,
+      y: this.camera.position.y,
+      z: this.camera.position.z,
+      yaw: p.yaw,
+      pitch: p.pitch,
+      waterNear: waterProximity(p.x, p.z),
+      gust: this.world.gust,
+      heartbeat: this.lastHeartbeat,
+      breath: this.lastBreath,
     })
   }
 
-  step(dt: number): void {
-    this.simTime += dt
-    // Presses are always consumed so a jump pressed in a menu never fires on resume.
-    const jumpPressed = this.input.consume('jump')
-    const dashPressed = this.input.consume('dash')
-    const playing = this.mode === 'playing'
-    const rage = playing && this.run.timeLeft <= CONFIG.drones.rageAt
-
-    this.world.stepMovers(this.simTime)
-    const events: PlayerEvent[] = []
-    if (playing) {
-      this.player.step(
-        dt,
-        {
-          moveX: this.input.move.x,
-          moveY: this.input.move.y,
-          sprint: this.input.held('sprint'),
-          jumpPressed,
-          jumpHeld: this.input.held('jump'),
-          dashPressed,
-        },
-        this.cam.yaw,
-        events,
-      )
-    }
-    this.drones.step(dt, rage)
-    this.physics.step(dt)
-    if (!playing) return
-    this.run.unranked ||= tuning.unranked
-
-    const pos = this.player.position
-    for (const e of events) this.onPlayerEvent(e, pos)
-
-    for (const at of this.cores.collect(pos, CONFIG.player.radius + 0.75)) {
-      const result = collect(this.run)
-      this.run = result.state
-      this.audio.play('pickup')
-      this.fx.burst(at, '#ffd35c', 26, 7)
-      const combo = this.run.combo > 1 ? `  ×${this.run.combo}` : ''
-      this.hooks.popup(`+${result.points}${combo}`, this.project(at), 'score')
-      if (this.tutorial === 'cores') {
-        this.advanceTutorial(null)
-        this.hooks.tutorialDone()
-      }
-    }
-
-    const hitFrom = this.drones.hits(pos, CONFIG.player.radius)[0]
-    if (hitFrom) {
-      const result = damage(this.run)
-      if (result.hurt) {
-        this.run = result.state
-        this.player.knockback(hitFrom)
-        this.onHurt(pos)
-      }
-    }
-
-    if (pos.y < CONFIG.run.killY) {
-      this.run = damage(this.run, true).state
-      this.onHurt(pos)
-      if (this.run.phase === 'playing') {
-        this.player.teleport(this.player.safe)
-        this.cam.reset(this.player.safe)
-      }
-    }
-
-    this.run = tick(this.run, dt)
-    this.updateTutorial(pos)
-    if (this.run.phase !== 'playing') {
-      this.mode = 'ended'
-      this.hooks.hint(null)
-      this.audio.play(this.run.phase === 'won' ? 'win' : 'lose')
-      if (this.run.phase === 'won') this.fx.burst(pos.clone().setY(pos.y + 1), '#7ef9ff', 60, 10)
-      this.hooks.end(this.run)
+  /** Dynamic resolution: trade pixels for frame time on slow devices, never above the cap. */
+  private adaptResolution(dt: number): void {
+    const R = CONFIG.render
+    if (!R.dynamicResolution || this.paused) return
+    const q = this.perf
+    q.acc += dt * 1000
+    q.n++
+    q.since += dt
+    if (q.since < R.adjustWindowSeconds) return
+    const avg = q.acc / q.n
+    q.acc = q.n = 0
+    q.since = 0
+    let next = this.pr
+    if (avg > R.slowFrameMs) next = Math.max(R.minPixelRatio, this.pr - 0.25)
+    else if (avg < R.fastFrameMs) next = Math.min(this.maxPR, this.pr + 0.25)
+    if (next !== this.pr) {
+      this.pr = next
+      this.renderer.setPixelRatio(next)
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false)
+      this.flashlight.setShadowSize(next < 1.25 ? 512 : CONFIG.flashlight.shadowMapSize)
     }
   }
 
-  render(alpha: number, frameSeconds: number): void {
-    this.time += frameSeconds
-    this.physics.sync(alpha)
-    const target = this.player.root.position
-    if (this.mode === 'attract') {
-      // Slow establishing orbit around the archipelago; the title menu sits on the left third.
-      const t = this.time * 0.045 + 0.9
-      const cam = this.cam.camera
-      cam.position.set(Math.sin(t) * 34, 15 + Math.sin(this.time * 0.2) * 1.5, -8 + Math.cos(t) * 34)
-      cam.lookAt(Math.sin(t + 1.9) * 6, 3, -8 + Math.cos(t + 1.9) * 6)
-    } else {
-      const look = this.mode === 'playing' ? this.input.takeLook() : { x: 0, y: 0 }
-      if (this.mode === 'playing' && this.tutorial === 'look') {
-        // Measure total movement, so slow input and high refresh rates can complete the hint.
-        this.tutorialLook += Math.abs(look.x) + Math.abs(look.y)
-        if (this.tutorialLook > 0.05) this.advanceTutorial('jump')
-      }
-      this.cam.update(target, look, frameSeconds, false, this.reducedMotion)
-    }
-    this.player.animate(frameSeconds, this.time, this.run.invulnerable > 0 && this.mode === 'playing', this.groundBelow(target))
-    this.cores.animate(frameSeconds)
-    this.drones.animate(frameSeconds, this.mode === 'playing' && this.run.timeLeft <= CONFIG.drones.rageAt)
-    this.fx.update(frameSeconds)
-    this.world.update(frameSeconds, target)
-    this.renderer.render(this.world.scene, this.cam.camera)
+  get pixelRatio(): number {
+    return this.pr
   }
 
-  /** Direction to the nearest remaining core relative to the camera (HUD compass). */
-  compass(): Compass | null {
-    const pos = this.player.root.position
-    let best: THREE.Vector3 | undefined
-    let bestD = Infinity
-    for (const c of this.cores.remaining()) {
-      const d = c.distanceToSquared(pos)
-      if (d < bestD) {
-        bestD = d
-        best = c
-      }
-    }
-    if (!best) return null
-    const toCore = Math.atan2(-(best.x - pos.x), -(best.z - pos.z))
-    let angle = toCore - this.cam.yaw
-    angle = Math.atan2(Math.sin(angle), Math.cos(angle))
-    return { angle, distance: Math.sqrt(bestD), rise: best.y - pos.y }
-  }
-
-  private onPlayerEvent(e: PlayerEvent, pos: THREE.Vector3): void {
-    const feet = pos.clone().setY(pos.y - CONFIG.player.halfHeight - CONFIG.player.radius)
-    if (e.type === 'jump') {
-      this.audio.play('jump')
-      this.fx.puff(feet, 0.3)
-      if (this.tutorial === 'jump') this.advanceTutorial('dash')
-    } else if (e.type === 'land') {
-      this.audio.play('land')
-      this.fx.puff(feet, e.impact)
-      if (e.impact > 0.5) this.cam.addShake(e.impact * 0.5)
-    } else if (e.type === 'dash') {
-      this.audio.play('dash')
-      this.fx.burst(pos, '#7ef9ff', 10, 3)
-      if (this.tutorial === 'dash') this.advanceTutorial('cores')
-    }
-  }
-
-  private onHurt(pos: THREE.Vector3): void {
-    this.audio.play('hurt')
-    this.cam.addShake(0.8)
-    this.fx.burst(pos, '#ff4d6d', 30, 8)
-    this.hooks.hurt()
-    this.hooks.popup(`-1`, this.project(pos.clone().setY(pos.y + 1)), 'hurt')
-  }
-
-  private updateTutorial(pos: THREE.Vector3): void {
-    if (this.tutorial === 'move' && pos.distanceTo(this.tutorialStart) > 2.5) this.advanceTutorial(this.input.method === 'touch' ? 'jump' : 'look')
-  }
-
-  private advanceTutorial(next: Hint | null): void {
-    this.tutorial = next
-    this.tutorialLook = 0
-    this.hooks.hint(next)
-  }
-
-  private groundBelow(p: THREE.Vector3): number | null {
-    this.down.origin = { x: p.x, y: p.y, z: p.z }
-    const hit = this.physics.world.castRay(this.down, 30, true, undefined, undefined, this.player.collider)
-    return hit ? p.y - hit.timeOfImpact : null
-  }
-
-  project(world: THREE.Vector3): { x: number; y: number } {
-    const v = world.clone().project(this.cam.camera)
-    const canvas = this.renderer.canvas
-    return { x: ((v.x + 1) / 2) * canvas.clientWidth, y: ((1 - v.y) / 2) * canvas.clientHeight }
+  dispose(): void {
+    this.disposed = true
+    this.loop.stop()
+    this.controls.dispose()
+    window.removeEventListener('resize', this.onResize)
+    document.removeEventListener('visibilitychange', this.onVisibility)
+    document.removeEventListener('pointerlockchange', this.onLockChange)
+    this.canvas.removeEventListener('mousedown', this.onCanvasDown)
+    this.renderer.dispose()
   }
 }

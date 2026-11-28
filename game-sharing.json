@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 2,
+  "title": "Hollowmere",
+  "description": "A first-person survival-horror game. You wake beside a black lake in an abandoned village where a telephone rings somewhere far away. Walk the dark, carry a failing flashlight, and find the phone.",
+  "defaultCaptions": {
+    "x": "Hollowmere: no road, no signal, only a ringing phone somewhere far away. A first-person horror game that plays in your browser.",
+    "reddit": "Hollowmere, a browser first-person survival horror with fully procedural sound. Best played in the dark, with headphones.",
+    "discord": "Try Hollowmere, a first-person horror game in your browser. Find the phone. Call for help."
+  },
+  "assets": { "favicon": "assets/share/favicon.png" }
+}
