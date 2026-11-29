@@ -281,3 +281,72 @@ body.is-hidden #prompt { top: 64%; }
 #ending[data-ending="rescued_not_alone"] .end-line { color: #c9a9a2; }
 body.touch #ward-hud { bottom: auto; top: 112px; }
 body.touch #call-hud { top: 84px; }
+
+/* ───────────── Phase 5: settings, glitch warnings, the third grave ───────────── */
+#pause { overflow-y: auto; }
+.settings { margin: 22px auto 0; width: min(460px, 90vw); padding: 14px 18px 12px; border: 1px solid rgba(216, 204, 182, 0.18); background: rgba(0, 0, 0, 0.35); font-size: 14px; color: var(--dim); }
+.settings h3 { font-family: var(--display); font-weight: 400; font-size: 22px; letter-spacing: 2px; margin: 0 0 10px; color: var(--ink); text-align: center; }
+.set-row { display: grid; grid-template-columns: 150px 1fr 56px; align-items: center; gap: 12px; margin: 8px 0; text-align: left; }
+.set-row > span { color: var(--ink); }
+.set-row output { font-family: var(--type); color: var(--ink); text-align: right; }
+.set-row input[type="range"] { width: 100%; accent-color: #b3261e; cursor: pointer; }
+.set-quality { grid-column: 2 / span 2; display: flex; gap: 6px; }
+.set-quality button { flex: 1; padding: 6px 0; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(216, 204, 182, 0.25); font-size: 13px; letter-spacing: 1px; }
+.set-quality button.on { background: rgba(179, 38, 30, 0.35); border-color: #b3261e; color: #fff; }
+body.touch .set-row { grid-template-columns: 120px 1fr 48px; }
+
+/* brief Creepster glitch/shake burst on warnings (threat banner and friends) */
+#threat-banner b { position: relative; }
+#threat-banner b[data-text]::after { content: attr(data-text); position: absolute; inset: 0; font-family: var(--display); color: #ff2a1f; opacity: 0; pointer-events: none; }
+.glitch { animation: glitchshake var(--glitch-s, 0.65s) steps(10) 1; }
+#threat-banner.glitch b[data-text]::after { animation: glitchghost var(--glitch-s, 0.65s) steps(5) 1; }
+#message.glitch, #toast.glitch { animation: glitchshake var(--glitch-s, 0.65s) steps(10) 1; }
+@keyframes glitchshake {
+  0% { transform: translate(-50%, 0); filter: none; }
+  10% { transform: translate(calc(-50% - 6px), 2px) skewX(-8deg); filter: drop-shadow(3px 0 0 rgba(255, 0, 40, 0.8)) drop-shadow(-3px 0 0 rgba(0, 220, 255, 0.6)); }
+  20% { transform: translate(calc(-50% + 5px), -3px) skewX(6deg); }
+  30% { transform: translate(calc(-50% - 3px), 1px); filter: drop-shadow(-4px 0 0 rgba(255, 0, 40, 0.8)); }
+  45% { transform: translate(calc(-50% + 4px), 0) skewX(-4deg); }
+  60% { transform: translate(calc(-50% - 2px), 2px); filter: none; }
+  80% { transform: translate(calc(-50% + 1px), -1px); }
+  100% { transform: translate(-50%, 0); filter: none; }
+}
+@keyframes glitchghost {
+  0% { opacity: 0; transform: translate(0, 0); }
+  20% { opacity: 0.85; transform: translate(4px, -2px); clip-path: inset(0 0 55% 0); }
+  40% { opacity: 0.6; transform: translate(-5px, 2px); clip-path: inset(45% 0 0 0); }
+  60% { opacity: 0.9; transform: translate(2px, 0); clip-path: inset(20% 0 30% 0); }
+  80% { opacity: 0.3; transform: translate(-2px, 1px); clip-path: none; }
+  100% { opacity: 0; transform: none; }
+}
+
+/* the third grave: "I TOLD YOU." */
+#glitch-warning { position: fixed; inset: 0; z-index: 47; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+#glitch-warning.hidden { display: none; }
+#glitch-warning .gw-text { position: relative; font-family: var(--display); font-weight: 400; font-size: clamp(52px, 11vw, 170px); letter-spacing: 0.06em; max-width: 94vw; color: #e8dcc4; text-shadow: 0 0 30px rgba(179, 32, 28, 0.8), 0 0 80px #000; opacity: 0; }
+#glitch-warning.in .gw-text { opacity: 1; animation: gwin 0.18s steps(2) both, gwshake 0.09s steps(2) 14 0.18s, gwflicker 2.4s steps(12) 1.4s infinite; }
+#glitch-warning .gw-text::before, #glitch-warning .gw-text::after { content: attr(data-text); position: absolute; inset: 0; mix-blend-mode: screen; }
+#glitch-warning .gw-text::before { color: rgba(255, 0, 40, 0.75); animation: gwsplit 0.12s steps(2) 12; }
+#glitch-warning .gw-text::after { color: rgba(0, 210, 255, 0.55); animation: gwsplit 0.15s steps(2) 10 reverse; }
+@keyframes gwin { 0% { opacity: 0.7; transform: scale(1.5); } 50% { opacity: 1; transform: scale(0.94); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes gwshake { 0% { transform: translate(-7px, 3px) skewX(-6deg); } 50% { transform: translate(8px, -4px) skewX(7deg); } 100% { transform: translate(-3px, 2px); } }
+@keyframes gwsplit { 0% { transform: translate(-6px, 0); clip-path: inset(0 0 60% 0); } 50% { transform: translate(7px, 2px); clip-path: inset(40% 0 10% 0); } 100% { transform: translate(-2px, -2px); clip-path: inset(70% 0 0 0); } }
+@keyframes gwflicker { 0%, 88%, 100% { opacity: 1; } 90% { opacity: 0.25; } 94% { opacity: 0.85; } }
+#glitch-fx { position: fixed; inset: 0; z-index: 46; pointer-events: none; mix-blend-mode: screen; }
+#glitch-fx.hidden { display: none; }
+#glitch-fx.run { background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.0) 0, rgba(255, 255, 255, 0.0) 3px, rgba(255, 30, 30, 0.12) 3px, rgba(255, 30, 30, 0.12) 4px); animation: fxbars 0.08s steps(3) infinite; }
+@keyframes fxbars { 0% { transform: translateY(0); clip-path: inset(10% 0 70% 0); } 33% { transform: translateY(-8px); clip-path: inset(55% 0 20% 0); } 66% { transform: translateY(5px); clip-path: inset(30% 0 45% 0); } 100% { transform: translateY(0); clip-path: inset(0 0 85% 0); } }
+body.glitching canvas { animation: canvasglitch 0.07s steps(2) infinite; }
+@keyframes canvasglitch { 0% { transform: translate(-4px, 2px); filter: hue-rotate(0deg) saturate(1.4); } 50% { transform: translate(5px, -3px); filter: hue-rotate(-30deg) contrast(1.3); } 100% { transform: translate(0, 0); } }
+#ending[data-ending="secret"] .end-title { color: #c8c2b0; text-shadow: 0 0 26px rgba(120, 140, 160, 0.4); }
+@media (prefers-reduced-motion: reduce) {
+  .glitch, #glitch-warning.in .gw-text, body.glitching canvas, #glitch-fx.run { animation-duration: 0.01s !important; animation-iteration-count: 1 !important; }
+  #glitch-warning.in .gw-text { opacity: 1; }
+}
+
+/* Phase 5: the pause / settings overlay fits short (laptop, landscape phone) viewports */
+#pause { justify-content: safe center; }
+@media (max-height: 640px) {
+  #pause h2 { font-size: 44px; margin-bottom: 8px; }
+  #pause .controls-list, #pause .controls { margin-top: 6px; }
+}

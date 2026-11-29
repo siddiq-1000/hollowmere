@@ -11,6 +11,7 @@ import type { Quest } from './quest'
 import type { CameraShake } from './shake'
 import type { Stealth } from './stealth'
 import type { Ui } from './ui'
+import { lampFlicker, rayFlicker } from './scares'
 import type { ChurchParts } from './world/churchInterior'
 import { church, churchInterior, inBooth } from './world/layout'
 import type { World } from './world/world'
@@ -44,6 +45,9 @@ export class Sanctuary {
   private wasInside = false
   private curtainTold = false
   private wardShown = false
+  private flickerT = 0
+  /** Phase 5: the ray level actually drawn this frame (with the flicker). */
+  rayShown = 0
   private lineLeft = -1
   private lastHud = ''
   private readonly unregister: Array<() => void> = []
@@ -246,7 +250,11 @@ export class Sanctuary {
     // the dial closes when you step out of the booth
     if (h.ui.dialOpen && (!this.inBooth || r.over)) h.ui.hideDial()
     // visuals
-    this.parts.ray.setLevel(r.rayLevel)
+    // Phase 5: the ray (and the church lamps) stutter while it charges and burns
+    this.flickerT += dt
+    this.rayShown = rayFlicker(this.flickerT, r.rayLevel)
+    this.parts.ray.setLevel(this.rayShown)
+    h.world.setPocketLampScale(inside ? lampFlicker(this.flickerT, r.rayLevel) : 1)
     const ward = r.shieldActive
     if (ward !== this.wardShown) {
       this.wardShown = ward
@@ -343,6 +351,9 @@ export class Sanctuary {
   /** Retry: the church, the booth, the ray, the call and its HUD back to how they began. */
   reset(): void {
     this.rules.reset()
+    this.flickerT = 0
+    this.rayShown = 0
+    this.h.world.setPocketLampScale(1)
     this.autoEnterLeft = -1
     this.wasInside = false
     this.curtainTold = false

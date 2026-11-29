@@ -50,6 +50,7 @@ export class AudioEngine {
   private breathLevel = 0
   private ringT = 0
   private masterVolume = 1
+  private dip: GainNode | null = null
   /** Coin powers: Water hushes wet steps, Air mutes breath and floor creaks. Set by the quest layer. */
   mods = { water: false, waterNear: 0, air: false, waterStep: 0.12, reedStep: 0.4 }
   muted = false
@@ -90,7 +91,10 @@ export class AudioEngine {
     this.muffle.type = 'lowpass'
     this.muffle.frequency.value = 20000
     this.muffle.Q.value = 0.5
-    this.master.connect(this.muffle).connect(comp).connect(ctx.destination)
+    // Phase 5: a dip stage for pre-scare silences (independent of the master volume)
+    this.dip = ctx.createGain()
+    this.dip.gain.value = 1
+    this.master.connect(this.dip).connect(this.muffle).connect(comp).connect(ctx.destination)
     this.master.gain.linearRampToValueAtTime(S.masterVolume * this.masterVolume, ctx.currentTime + 4)
 
     // ---- wind: two bandpassed noise layers, slow gusts via LFOs
@@ -1078,5 +1082,131 @@ export class AudioEngine {
     this.burst(t, 0.05, 0.5, 'bandpass', 1400, 1.2, dest, 0.001)
     this.thump(t, 220, 90, 0.08, 0.3, dest)
     this.burst(t + 0.12, 0.3, 0.1, 'lowpass', 600, 0.6, dest, 0.02)
+  }
+  // ---- Phase 5 ------------------------------------------------------------------------------
+  /**
+   * Pre-scare silence: the whole mix sinks to `level` for `seconds` and snaps back right as the
+   * sting lands. Returns the delay (ms) after which the caller should fire its sting.
+   */
+  preScareDip(seconds: number = CONFIG.scares.dipSeconds, level: number = CONFIG.scares.dipLevel): number {
+    const ctx = this.live()
+    if (!ctx || !this.dip) return 0
+    const t = ctx.currentTime
+    const g = this.dip.gain
+    g.cancelScheduledValues(t)
+    g.setValueAtTime(g.value, t)
+    g.linearRampToValueAtTime(level, t + Math.min(0.25, seconds * 0.35))
+    g.setValueAtTime(level, t + seconds)
+    g.linearRampToValueAtTime(1, t + seconds + 0.04)
+    this.dips++
+    return seconds * 1000
+  }
+  /** Debug / tests: how many pre-scare dips have run. */
+  dips = 0
+  /** The third grave: a torn digital shriek and a bass drop, harsher than the CAUGHT sting. */
+  glitchSting(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 12000)
+    this.thump(t, 140, 22, 1.4, 1.5, dest)
+    for (let i = 0; i < 9; i++) {
+      const o = ctx.createOscillator()
+      o.type = i % 2 ? 'square' : 'sawtooth'
+      const f = 300 + this.rnd() * 2400
+      const t0 = t + i * 0.055
+      o.frequency.setValueAtTime(f, t0)
+      o.frequency.exponentialRampToValueAtTime(f * (0.4 + this.rnd() * 0.3), t0 + 0.09)
+      const g = ctx.createGain()
+      this.env(g, t0, 0.002, 0.09, 0.09)
+      o.connect(g).connect(dest)
+      o.start(t0)
+      o.stop(t0 + 0.12)
+    }
+    this.burst(t, 0.55, 0.9, 'highpass', 3000, 0.7, dest, 0.001)
+    this.burst(t + 0.5, 1.6, 0.35, 'bandpass', 520, 2.5, dest, 0.02)
+  }
+  /** A drop of water somewhere in the tunnel. */
+  sewerDrip(pan = 0): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.005
+    const dest = this.out(pan, 6000)
+    const o = ctx.createOscillator()
+    const f = 900 + this.rnd() * 700
+    o.frequency.setValueAtTime(f, t)
+    o.frequency.exponentialRampToValueAtTime(f * 2.1, t + 0.06)
+    const g = ctx.createGain()
+    this.env(g, t, 0.002, 0.08, 0.09)
+    o.connect(g).connect(dest)
+    o.start(t)
+    o.stop(t + 0.12)
+  }
+  /** Something knocks on the pipes far down the tunnel (or footsteps cross the street above). */
+  sewerKnock(pan = 0, count = 3): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const dest = this.out(pan, 900)
+    for (let i = 0; i < count; i++) {
+      const t = ctx.currentTime + 0.02 + i * (0.42 + this.rnd() * 0.12)
+      this.thump(t, 120, 55, 0.25, 0.5, dest)
+      this.burst(t, 0.12, 0.12, 'bandpass', 380, 1.5, dest, 0.002)
+    }
+  }
+  /** A heavy iron cover scraped aside, or a rusted grate swinging up. */
+  sewerHatch(grate: boolean): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 5000)
+    if (grate) {
+      // the padlock gives, then the hinge groans
+      this.burst(t, 0.06, 0.6, 'bandpass', 2600, 2, dest, 0.001)
+      const o = ctx.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.setValueAtTime(170, t + 0.25)
+      o.frequency.linearRampToValueAtTime(115, t + 1.3)
+      const f = ctx.createBiquadFilter()
+      f.type = 'bandpass'
+      f.frequency.value = 700
+      f.Q.value = 6
+      const g = ctx.createGain()
+      this.env(g, t + 0.25, 0.15, 0.12, 1.0)
+      o.connect(f).connect(g).connect(dest)
+      o.start(t + 0.25)
+      o.stop(t + 1.5)
+      this.thump(t + 1.25, 80, 40, 0.3, 0.6, dest)
+    } else {
+      this.burst(t, 0.9, 0.35, 'bandpass', 900, 0.9, dest, 0.05)
+      this.thump(t + 0.85, 70, 35, 0.3, 0.7, dest)
+    }
+  }
+  /** The window glimpse: no shriek, just a low swell and a held breath. */
+  glimpseSwell(pan = 0): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(pan, 2400)
+    for (const f of [55, 58.3, 82.4]) {
+      const o = ctx.createOscillator()
+      o.type = 'triangle'
+      o.frequency.value = f
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.linearRampToValueAtTime(0.14, t + 0.5)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6)
+      o.connect(g).connect(dest)
+      o.start(t)
+      o.stop(t + 2.7)
+    }
+    this.burst(t, 0.4, 0.08, 'highpass', 5000, 0.5, dest, 0.08)
+  }
+  /** Retry: the dip is lifted at once. */
+  resetPhase5(): void {
+    const ctx = this.ctx
+    if (ctx && this.dip) {
+      this.dip.gain.cancelScheduledValues(ctx.currentTime)
+      this.dip.gain.setValueAtTime(1, ctx.currentTime)
+    }
   }
 }

@@ -64,6 +64,11 @@ export function buildAtmosphere(heightAt: (x: number, z: number) => number) {
   }
   let gust = 0
   let inited = false
+  // Phase 5: graphics quality thins the mist and leaves (0..1 of the configured counts)
+  let mistN = A.mistCount
+  let leafN = A.leafCount
+  const tmpPos = new THREE.Vector3()
+  const ONE = new THREE.Vector3(1, 1, 1)
 
   return {
     group,
@@ -82,7 +87,7 @@ export function buildAtmosphere(heightAt: (x: number, z: number) => number) {
       }
       // mist drifts east-south-east with the wind and wraps around the camera
       const pos = mistGeo.getAttribute('position') as THREE.BufferAttribute
-      for (let i = 0; i < A.mistCount; i++) {
+      for (let i = 0; i < mistN; i++) {
         mistPos[i * 3] = wrap(mistPos[i * 3]! + dt * (0.55 + 0.4 * gust), cam.x, A.mistRadius)
         mistPos[i * 3 + 2] = wrap(mistPos[i * 3 + 2]! + dt * 0.18, cam.z, A.mistRadius)
         const wx = mistPos[i * 3]!
@@ -91,7 +96,7 @@ export function buildAtmosphere(heightAt: (x: number, z: number) => number) {
       }
       pos.needsUpdate = true
 
-      for (let i = 0; i < A.leafCount; i++) {
+      for (let i = 0; i < leafN; i++) {
         const l = leafData[i]!
         l.y -= dt * A.leafFallSpeed * (0.7 + 0.5 * Math.sin(t * 1.1 + l.ph))
         l.x += dt * l.drift * (0.8 + gust * 1.4)
@@ -104,10 +109,21 @@ export function buildAtmosphere(heightAt: (x: number, z: number) => number) {
         const gy = heightAt(wx, wz)
         e.set(t * l.spin * 0.5 + l.ph, t * l.spin, l.ph)
         q.setFromEuler(e)
-        m.compose(new THREE.Vector3(wx, Math.max(gy, 0.1) + l.y, wz), q, new THREE.Vector3(1, 1, 1))
+        m.compose(tmpPos.set(wx, Math.max(gy, 0.1) + l.y, wz), q, ONE)
         leaves.setMatrixAt(i, m)
       }
       leaves.instanceMatrix.needsUpdate = true
+    },
+    /** Phase 5: 0..1 fraction of mist puffs and leaves drawn (graphics quality). */
+    setDensity(f: number) {
+      const k = Math.max(0, Math.min(1, f))
+      mistN = Math.round(A.mistCount * k)
+      leafN = Math.round(A.leafCount * k)
+      mistGeo.setDrawRange(0, mistN)
+      leaves.count = leafN
+    },
+    get density() {
+      return A.mistCount ? mistN / A.mistCount : 1
     },
     /** Wind strength 0..1 for the audio and anything else that wants it. */
     get gust() {

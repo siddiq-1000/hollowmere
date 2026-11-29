@@ -3,6 +3,7 @@ import { STORY } from '../config/story'
 import { UI_TEXT } from '../config/ui-text'
 import type { InputMethod } from './controls'
 import type { CoinState } from './puzzles'
+import { QUALITIES, type Quality, type SettingsState } from './settings'
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -16,6 +17,8 @@ export type HudParts = { objective?: boolean; bars?: boolean; inventory?: boolea
  * All DOM for Hollowmere: loading, title, prologue, HUD, subtitles, pause. The game drives it
  * through small setters; nothing here knows about the world.
  */
+const qualityLabel = (q: Quality): string => (q === 'low' ? UI_TEXT.qualityLow : q === 'medium' ? UI_TEXT.qualityMedium : UI_TEXT.qualityHigh)
+
 export class Ui {
   readonly root: HTMLElement
   private readonly loader: HTMLElement
@@ -74,6 +77,11 @@ export class Ui {
   private lastBattery = -1
   private lastStamina = -1
   private prologueAbort: (() => void) | null = null
+  private glitchToken = 0
+  private bannerGlitchToken = 0
+  /** Phase 5: how many warning glitch bursts have played (debug / walk checks). */
+  glitchBursts = 0
+  private settingsHandlers: { volume(v: number): void; sensitivity(v: number): void; quality(q: Quality): void } | null = null
 
   constructor(root: HTMLElement) {
     this.root = root
@@ -121,8 +129,16 @@ export class Ui {
       <div id="prologue" class="overlay hidden"></div>
       <div id="pause" class="overlay hidden">
         <h2>${UI_TEXT.paused}</h2><button type="button" id="resume">${UI_TEXT.resume}</button>
+        <div id="settings" class="settings" aria-label="${UI_TEXT.settingsTitle}">
+          <h3>${UI_TEXT.settingsTitle}</h3>
+          <label class="set-row"><span>${UI_TEXT.volumeLabel}</span><input type="range" id="set-volume" min="0" max="100" step="1"><output id="set-volume-out"></output></label>
+          <label class="set-row"><span>${UI_TEXT.sensitivityLabel}</span><input type="range" id="set-sensitivity" min="${Math.round(CONFIG.settings.sensitivityMin * 100)}" max="${Math.round(CONFIG.settings.sensitivityMax * 100)}" step="5"><output id="set-sensitivity-out"></output></label>
+          <div class="set-row"><span>${UI_TEXT.qualityLabel}</span><div class="set-quality" id="set-quality" role="radiogroup">${QUALITIES.map(q => `<button type="button" data-quality="${q}" role="radio">${esc(qualityLabel(q))}</button>`).join('')}</div></div>
+        </div>
         <div class="controls-list">${this.controlsHtml()}</div>
       </div>
+      <div id="glitch-warning" class="hidden" aria-live="assertive"><div class="gw-text"></div></div>
+      <div id="glitch-fx" class="hidden"></div>
       <div id="fatal" class="overlay hidden"></div>`,
     )
     const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!
@@ -564,8 +580,9 @@ export class Ui {
   /** "Something heard the coin awaken": a red banner with the beat's note beneath. */
   showThreat(title: string, note: string, seconds = CONFIG.threats.warningSeconds): void {
     const token = ++this.threatToken
-    this.threatBanner.innerHTML = `<b>${esc(title)}</b><span>${esc(note)}</span>`
+    this.threatBanner.innerHTML = `<b data-text="${esc(title)}">${esc(title)}</b><span>${esc(note)}</span>`
     this.threatBanner.classList.add('show')
+    this.glitchBurst(this.threatBanner)
     setTimeout(() => {
       if (token === this.threatToken) this.threatBanner.classList.remove('show')
     }, seconds * 1000)
@@ -692,6 +709,93 @@ export class Ui {
     this.headlightToken++
     this.headlightEl.classList.add('hidden')
     this.headlightEl.classList.remove('run')
+  }
+
+  // ---- Phase 5: glitch warnings and settings ---------------------------------------------------
+  /** A brief Creepster glitch/shake burst on a warning element (threat banner, toasts, the grave). */
+  glitchBurst(el: HTMLElement = this.threatBanner, seconds: number = CONFIG.scares.warningGlitchSeconds): void {
+    const token = ++this.bannerGlitchToken
+    this.glitchBursts++
+    el.classList.remove('glitch')
+    void el.offsetWidth
+    el.style.setProperty('--glitch-s', `${seconds}s`)
+    el.classList.add('glitch')
+    setTimeout(() => {
+      if (token === this.bannerGlitchToken) el.classList.remove('glitch')
+    }, seconds * 1000)
+  }
+  /**
+   * The third grave: the screen tears, and the warning slams up in Creepster, shaking. It stays
+   * over the fade to black until the ending card replaces it.
+   */
+  showGlitchWarning(text: string, seconds: number): void {
+    const token = ++this.glitchToken
+    const w = this.root.querySelector<HTMLElement>('#glitch-warning')!
+    const fx = this.root.querySelector<HTMLElement>('#glitch-fx')!
+    const t = w.querySelector<HTMLElement>('.gw-text')!
+    t.textContent = text
+    t.dataset.text = text
+    w.classList.remove('hidden', 'in')
+    fx.classList.remove('hidden')
+    void w.offsetWidth
+    w.classList.add('in')
+    fx.classList.add('run')
+    document.body.classList.add('glitching')
+    this.glitchBursts++
+    setTimeout(() => {
+      if (token !== this.glitchToken) return
+      fx.classList.add('hidden')
+      fx.classList.remove('run')
+      document.body.classList.remove('glitching')
+    }, Math.min(seconds, 1.4) * 1000)
+  }
+  hideGlitchWarning(): void {
+    this.glitchToken++
+    const w = this.root.querySelector<HTMLElement>('#glitch-warning')!
+    const fx = this.root.querySelector<HTMLElement>('#glitch-fx')!
+    w.classList.add('hidden')
+    w.classList.remove('in')
+    fx.classList.add('hidden')
+    fx.classList.remove('run')
+    document.body.classList.remove('glitching')
+  }
+  get glitchWarningVisible(): boolean {
+    return !this.root.querySelector('#glitch-warning')!.classList.contains('hidden')
+  }
+  get glitchWarningText(): string {
+    return this.root.querySelector('#glitch-warning .gw-text')!.textContent ?? ''
+  }
+
+  /** Wire the settings panel inside the pause overlay. Called once by the game. */
+  bindSettings(state: SettingsState, h: { volume(v: number): void; sensitivity(v: number): void; quality(q: Quality): void }): void {
+    this.settingsHandlers = h
+    const vol = this.pause.querySelector<HTMLInputElement>('#set-volume')!
+    const sens = this.pause.querySelector<HTMLInputElement>('#set-sensitivity')!
+    vol.addEventListener('input', () => this.settingsHandlers?.volume(Number(vol.value) / 100))
+    sens.addEventListener('input', () => this.settingsHandlers?.sensitivity(Number(sens.value) / 100))
+    for (const b of Array.from(this.pause.querySelectorAll<HTMLButtonElement>('#set-quality button'))) {
+      b.addEventListener('click', () => this.settingsHandlers?.quality(b.dataset.quality as Quality))
+    }
+    // keys typed into the sliders must not reach the game
+    this.pause.querySelector('#settings')!.addEventListener('keydown', e => {
+      const k = (e as KeyboardEvent).key
+      if (k !== 'Escape' && k !== 'Enter') e.stopPropagation()
+    })
+    this.showSettings(state)
+  }
+  /** Reflect the current settings in the panel. */
+  showSettings(s: SettingsState): void {
+    const vol = this.pause.querySelector<HTMLInputElement>('#set-volume')!
+    const sens = this.pause.querySelector<HTMLInputElement>('#set-sensitivity')!
+    vol.value = String(Math.round(s.masterVolume * 100))
+    sens.value = String(Math.round(s.sensitivity * 100))
+    this.pause.querySelector('#set-volume-out')!.textContent = `${Math.round(s.masterVolume * 100)}%`
+    this.pause.querySelector('#set-sensitivity-out')!.textContent = `${s.sensitivity.toFixed(2)}x`
+    for (const b of Array.from(this.pause.querySelectorAll<HTMLButtonElement>('#set-quality button'))) {
+      const on = b.dataset.quality === s.quality
+      b.classList.toggle('on', on)
+      b.setAttribute('aria-checked', String(on))
+    }
   }
   // ---- pause ---------------------------------------------------------------------------------
   showPause(onResume: () => void): void {

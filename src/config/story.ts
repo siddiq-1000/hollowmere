@@ -416,4 +416,28 @@ export const STORY = {
     church_pew: "Crouch between the pews",
     church_tower: "Hide on the bell tower stairs",
   } as Record<string, string>,
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 5 ADDITIONS. The sewage escape tunnel and the third-grave trap.
+  // ───────────────────────────────────────────────────────────────────────────
+  sewerLines: {
+    manholePrompt: "Lift the manhole cover",
+    manholeSealed: "The cover will not lift. \"Do not trust the sewers until you hold the bell key.\"",
+    manholeOpen: "The Bell Key fits the bolt beneath the rim. The cover scrapes aside.",
+    gratePrompt: "Open the sewer grate",
+    grateLocked: "Locked from the church side. The padlock is shaped like a bell.",
+    grateUnlocked: "The Bell Key turns. The grate groans open onto the dark.",
+    descendPrompt: "Climb down into the sewer",
+    climbFountain: "Climb up to the fountain",
+    climbChurch: "Climb up to the church grate",
+    enterNote: "Cold water to the ankles. Something drips. Keep moving.",
+    tunnelWhispers: [
+      "Footsteps overhead.",
+      "Something shifted in the water behind you.",
+      "The pipes knock. Three times.",
+    ],
+  },
+  graveTrapLines: {
+    prompt: "Open the third grave",
+    note: "The slab shifts under your hands...",
+  },
 };

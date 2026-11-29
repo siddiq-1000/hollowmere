@@ -397,4 +397,74 @@ export const CONFIG = {
     exposure: { church_confessional: 0.32, church_pew: 0.42, church_tower: 0.28 },
     hideEye: { confessional: 1.45, pew: 0.62, tower: 2.35 },
   },
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 5 ADDITIONS. The sewage escape tunnel, the third-grave trap, rare scripted
+  // scares, the settings menu and graphics quality profiles.
+  // ───────────────────────────────────────────────────────────────────────────
+  sewer: {
+    /** The fountain-side manhole: angle (radians from +x towards +z) and radius inside the plaza. */
+    manholeAngle: 1.25,
+    manholeRing: 7.0,
+    /** Use radius of the manhole and of the church-side grate (CONFIG.landmarks.sewageGrate). */
+    useRadius: 2.4,
+    /** The tunnel pocket: half length (west = fountain, east = church grate), half width, roof. */
+    halfLength: 22,
+    halfWidth: 1.5,
+    ceilY: 2.5,
+    /** Ankle-deep water slows nobody, but every step splashes (heard above at this fraction). */
+    noiseAboveFraction: 0.35,
+    /** Ambient drips and distant knocks (seconds between, random in range). */
+    dripMinSeconds: 1.4,
+    dripMaxSeconds: 3.8,
+    knockMinSeconds: 8,
+    knockMaxSeconds: 16,
+    /** Once a run: a figure stands under the far ladder when you reach this fraction of the tunnel. */
+    figureAtFraction: 0.45,
+    figureSeconds: 0.7,
+  },
+  graveTrap: {
+    /** E radius around the third grave's mound. */
+    radius: 2.1,
+    /** Glitch + shake + sting, the warning holds, then the SECRET ending card. */
+    shakeStrength: 1.6,
+    shakeSeconds: 1.1,
+    warningSeconds: 2.2,
+    endingDelaySeconds: 2.6,
+  },
+  scares: {
+    /** Brief Creepster text glitch on warnings (seconds). */
+    warningGlitchSeconds: 0.65,
+    /** Pre-scare dip: the ambience falls to this fraction for this long, then the sting lands. */
+    dipLevel: 0.18,
+    dipSeconds: 0.75,
+    /** The haunted house candle window: a shadow passes behind the glass. Rare. */
+    windowCheckSeconds: 4,
+    windowChance: 0.16,
+    windowCooldownSeconds: 100,
+    windowMaxPerRun: 2,
+    windowMinDistance: 8,
+    windowMaxDistance: 36,
+    /** How squarely you must be looking at the window (dot of view and direction). */
+    windowFacingDot: 0.82,
+    glimpseSeconds: 1.2,
+  },
+  rayFlicker: {
+    /** The Holy Ray and the church lamps stutter while the ray charges and burns. */
+    speed: 13,
+    depth: 0.28,
+    dropoutChance: 0.035,
+    lampDepth: 0.45,
+  },
+  settings: {
+    storageKey: "hollowmere.settings.v1",
+    sensitivityMin: 0.3,
+    sensitivityMax: 2.5,
+    defaultQuality: "high",
+    /** Renderer pixel ratio is capped at min(pixelRatio, CONFIG.world.maxPixelRatio, devicePixelRatio). */
+    qualities: {
+      low: { pixelRatio: 1, shadows: false, shadowMapSize: 512, mistDensity: 0.35 },
+      medium: { pixelRatio: 1.5, shadows: true, shadowMapSize: 512, mistDensity: 0.7 },
+      high: { pixelRatio: 2, shadows: true, shadowMapSize: 1024, mistDensity: 1 },
+    },
+  },
 };

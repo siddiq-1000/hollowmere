@@ -66,4 +66,12 @@ export const UI_TEXT = {
   dialTitle: "Dial",
   wardLabel: "WARD",
   rescueLabel: "RESCUE",
+  // Phase 5
+  settingsTitle: "Settings",
+  volumeLabel: "Master Volume",
+  sensitivityLabel: "Look Sensitivity",
+  qualityLabel: "Graphics Quality",
+  qualityLow: "Low",
+  qualityMedium: "Medium",
+  qualityHigh: "High",
 };

@@ -24,7 +24,8 @@ const T = CONFIG.threats
 const KINDS: MonsterKind[] = ['caretaker', 'lurker', 'stalker', 'sentinel']
 /** The fenced graveyard: centre and half extents (matches the graveyard builder). */
 const LM_GRAVE = { x: CONFIG.landmarks.graveyard.x, z: CONFIG.landmarks.graveyard.z, hx: 16, hz: 14 }
-const SHELTERED = new Set(['hollow', 'crypt', 'cellar'])
+// Phase 5: the sewage tunnel is sealed from the hunters like the other pocket rooms
+const SHELTERED = new Set(['hollow', 'crypt', 'cellar', 'sewer'])
 /** How much each state frightens: a hunter who has seen you is worst. */
 const STATE_FEAR: Record<string, number> = { chase: 1, search: 0.8, investigate: 0.65, patrol: 0.5, script: 0.55, leave: 0.35, dormant: 0 }
 const angleDiff = (a: number, b: number): number => {

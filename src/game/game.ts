@@ -11,7 +11,9 @@ import { MapScreen } from './map'
 import { Player, type MoveIntent } from './player'
 import { Quest } from './quest'
 import type { ChurchEndingId } from './church'
+import { Phase5 } from './phase5'
 import { Sanctuary } from './sanctuary'
+import { Settings, qualityProfile, type QualityProfile } from './settings'
 import { CameraShake } from './shake'
 import { Stealth } from './stealth'
 import { Ui } from './ui'
@@ -19,9 +21,23 @@ import { createWorld, type World } from './world/world'
 import { landmarkRegionAt, waterProximity } from './world/terrain'
 
 export type GameState = 'title' | 'prologue' | 'intro' | 'playing' | 'caught' | 'ended'
+/** Phase 5: the church endings plus Ending 5, SECRET (the third grave). */
+export type EndingId = ChurchEndingId | 'secret'
 
 const LM = CONFIG.landmarks
 const IDLE: MoveIntent = { moveX: 0, moveY: 0, run: false }
+/** localStorage when the browser allows it (private mode / sandboxed iframes may throw). */
+function safeStorage(): Storage | null {
+  try {
+    const s = window.localStorage
+    const k = '__hm_probe'
+    s.setItem(k, '1')
+    s.removeItem(k)
+    return s
+  } catch {
+    return null
+  }
+}
 const angleDiff = (a: number, b: number): number => {
   const t = Math.PI * 2
   let d = (b - a) % t
@@ -51,8 +67,12 @@ export class Game {
   readonly stealth: Stealth
   /** The church interior, the hidden booth, the Holy Ray, the call and its endings (Phase 4). */
   readonly sanctuary: Sanctuary
+  /** Phase 5: the sewage escape tunnel, the third-grave trap and the rare scripted scares. */
+  readonly phase5: Phase5
+  /** Phase 5: master volume, look sensitivity and graphics quality (pause overlay). */
+  readonly settings: Settings
   /** Which main ending was reached last (null while playing). */
-  endingId: ChurchEndingId | null = null
+  endingId: EndingId | null = null
   readonly loop: GameLoop
   state: GameState = 'title'
   paused = false
@@ -137,6 +157,31 @@ export class Game {
       method: () => this.frame?.method ?? 'keyboard',
     })
     this.sanctuary.onEnding = id => this.onEnding(id)
+    this.phase5 = new Phase5({
+      world: this.world,
+      player: this.player,
+      quest: this.quest,
+      stealth: this.stealth,
+      ui: this.ui,
+      audio: this.audio,
+      interactions: this.interactions,
+      shake: this.shake,
+      camera: this.camera,
+      method: () => this.frame?.method ?? 'keyboard',
+      playing: () => this.state === 'playing',
+    })
+    this.phase5.onSecret = () => this.onEnding('secret')
+    this.settings = new Settings(safeStorage())
+    this.settings.onChange((st, changed) => {
+      this.applySettings(changed === 'quality')
+      this.ui.showSettings(st)
+    })
+    this.ui.bindSettings(this.settings.state, {
+      volume: v => this.settings.setVolume(v),
+      sensitivity: v => this.settings.setSensitivity(v),
+      quality: q => this.settings.setQuality(q),
+    })
+    this.applySettings(true)
     this.ui.onCoinTap(n => this.quest.pressSlot(n))
 
     this.loop = new GameLoop({
@@ -178,7 +223,7 @@ export class Game {
   begin(): void {
     if (this.state !== 'title') return
     this.audio.unlock()
-    this.audio.setMasterVolume(CONFIG.soundscape.masterVolume)
+    this.audio.setMasterVolume(this.settings.state.masterVolume)
     if (!this.controls.touchActive) this.controls.lockPointer()
     this.state = 'prologue'
     void this.ui.playPrologue().then(() => this.startIntro())
@@ -242,8 +287,11 @@ export class Game {
       this.ui.showEnding(STORY.endings.caught, () => this.restart())
     })
   }
-  /** Phase 4: RESCUED, RESCUED BUT NOT ALONE or BAD CALL. Fade to black, then the card with Retry. */
-  private onEnding(id: ChurchEndingId): void {
+  /**
+   * Phase 4: RESCUED, RESCUED BUT NOT ALONE or BAD CALL; Phase 5: SECRET (the third grave).
+   * Fade to black, then the card with Retry.
+   */
+  private onEnding(id: EndingId): void {
     if (this.state !== 'playing') return
     this.state = 'ended'
     this.endingId = id
@@ -259,6 +307,7 @@ export class Game {
     this.later(fade * 1000 + 300, () => {
       this.controls.unlockPointer()
       this.endingAt = performance.now()
+      this.ui.hideGlitchWarning()
       this.ui.showEnding(STORY.endings[id], () => this.restart())
     })
   }
@@ -274,6 +323,8 @@ export class Game {
     this.stealth.reset()
     this.quest.reset()
     this.sanctuary.reset()
+    this.phase5.reset()
+    this.shake.reset()
     this.endingId = null
     this.flashlight.reset()
     this.map.close()
@@ -373,7 +424,7 @@ export class Game {
       this.intent = IDLE
       return
     }
-    const frozen = this.quest.busy || this.ui.letterOpen
+    const frozen = this.quest.busy || this.ui.letterOpen || this.phase5.locked
     this.intent = frozen ? IDLE : f.move
     const p = this.player
     if (!frozen) {
@@ -467,8 +518,10 @@ export class Game {
       this.tickIntro(dt)
       if (this.state === 'playing') {
         this.quest.update(dt)
-        this.stealth.update(dt)
+        // the third grave's trap holds the hunters while it plays out (the SECRET ending is certain)
+        if (!this.phase5.locked) this.stealth.update(dt)
         if (this.state === 'playing') this.sanctuary.update(dt)
+        if (this.state === 'playing') this.phase5.update(dt)
       } else if (this.state === 'caught') {
         this.caughtT += dt
         this.stealth.update(dt)
@@ -480,7 +533,8 @@ export class Game {
       this.updateHud(dt)
       this.updateAudio(dt)
     }
-    this.map.update(dt, this.player.x, this.player.z, this.player.yaw)
+    const under = this.phase5.mapPosition()
+    this.map.update(dt, under ? under.x : this.player.x, under ? under.z : this.player.z, this.player.yaw)
     this.renderer.render(this.world.scene, this.camera)
     this.adaptResolution(dt)
   }
@@ -578,8 +632,38 @@ export class Game {
       this.pr = next
       this.renderer.setPixelRatio(next)
       this.renderer.setSize(window.innerWidth, window.innerHeight, false)
-      this.flashlight.setShadowSize(next < 1.25 ? 512 : CONFIG.flashlight.shadowMapSize)
+      this.flashlight.setShadowSize(Math.min(next < 1.25 ? 512 : CONFIG.flashlight.shadowMapSize, this.quality.shadowMapSize))
     }
+  }
+
+  // ---- Phase 5: settings -----------------------------------------------------------------------
+  /** The active graphics profile (pixel ratio cap, shadows, mist). */
+  quality: QualityProfile = qualityProfile('high')
+  /**
+   * Push the settings into the engine. Volume and sensitivity are instant; quality re-caps the
+   * pixel ratio (never above CONFIG.world.maxPixelRatio), toggles the flashlight shadow, resizes
+   * its shadow map and thins the mist / leaves. No GPU resources are created by any of it.
+   */
+  applySettings(quality = true): void {
+    const s = this.settings.state
+    this.audio.setMasterVolume(s.masterVolume)
+    this.controls.sensitivityScale = s.sensitivity
+    if (!quality) return
+    const q = (this.quality = qualityProfile(s.quality, window.devicePixelRatio || 1))
+    this.maxPR = Math.min(window.devicePixelRatio || 1, q.pixelRatio, CONFIG.world.maxPixelRatio)
+    this.pr = this.maxPR
+    this.renderer.setPixelRatio(this.pr)
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false)
+    this.flashlight.light.castShadow = q.shadows
+    this.flashlight.setShadowSize(Math.min(this.pr < 1.25 ? 512 : CONFIG.flashlight.shadowMapSize, q.shadowMapSize))
+    this.world.setMistDensity(q.mistDensity)
+    this.perf = { acc: 0, n: 0, since: 0 }
+  }
+
+  /** GPU memory as three.js counts it (the walk scripts check it stays flat across retries). */
+  get gpuMemory(): { geometries: number; textures: number; programs: number } {
+    const i = this.renderer.info
+    return { geometries: i.memory.geometries, textures: i.memory.textures, programs: i.programs?.length ?? 0 }
   }
 
   /**
@@ -599,12 +683,35 @@ export class Game {
     for (const t of this.endTimers) clearTimeout(t)
     this.stealth.dispose()
     this.sanctuary.dispose()
+    this.phase5.dispose()
     this.loop.stop()
     this.controls.dispose()
     window.removeEventListener('resize', this.onResize)
     document.removeEventListener('visibilitychange', this.onVisibility)
     document.removeEventListener('pointerlockchange', this.onLockChange)
     this.canvas.removeEventListener('mousedown', this.onCanvasDown)
+    // free every geometry, material and texture the world built (the scene is never rebuilt)
+    disposeObject(this.world.scene)
     this.renderer.dispose()
   }
+}
+
+/** Dispose every geometry, material and texture under `root` (each shared resource once). */
+export function disposeObject(root: THREE.Object3D): { geometries: number; materials: number; textures: number } {
+  const geos = new Set<THREE.BufferGeometry>()
+  const mats = new Set<THREE.Material>()
+  const texs = new Set<THREE.Texture>()
+  root.traverse(o => {
+    const m = o as THREE.Mesh
+    if (m.geometry) geos.add(m.geometry)
+    const mm = m.material as THREE.Material | THREE.Material[] | undefined
+    if (mm) for (const x of Array.isArray(mm) ? mm : [mm]) mats.add(x)
+  })
+  for (const m of mats) {
+    for (const v of Object.values(m as unknown as Record<string, unknown>)) if (v instanceof THREE.Texture) texs.add(v)
+    m.dispose()
+  }
+  for (const g of geos) g.dispose()
+  for (const t of texs) t.dispose()
+  return { geometries: geos.size, materials: mats.size, textures: texs.size }
 }

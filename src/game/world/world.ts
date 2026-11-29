@@ -9,6 +9,8 @@ import { buildBridge, bridgeAnchors, type BridgeGate } from './landmarks/bridge'
 import { Beacons } from './beacons'
 import { buildClueVisuals } from './clueVisuals'
 import { buildInteriors, type Pocket } from './interiors'
+import { buildPhase5 } from './phase5'
+import { sewerArrivals, sewerLadders } from '../sewer'
 import { createRig } from './rig'
 import { buildChurch, churchAnchors } from './landmarks/church'
 import { buildFountain, fountainAnchors } from './landmarks/fountain'
@@ -96,6 +98,12 @@ export function createWorld() {
   scene.add(buildClueVisuals(ctx))
   const interiors = buildInteriors(ctx)
   scene.add(interiors.group)
+  // Phase 5: the sewage escape tunnel, the manhole and grate lock, the window shadow
+  const p5 = buildPhase5(ctx, mats)
+  scene.add(p5.group)
+  rig.parts.phase5 = p5.parts
+  ctx.animators.push((t, dt) => p5.parts.update(dt, t))
+  const sewerPocketDef: Pocket = { id: 'sewer', zone: p5.zone, enter: sewerArrivals.fountain, exitSpot: sewerLadders.fountain, lights: p5.lights }
   const beacons = new Beacons()
   scene.add(beacons.group)
   // The candle upstairs: the one warm light in the house
@@ -130,6 +138,8 @@ export function createWorld() {
   const baseMoon = moonLight.intensity
   const lampHome = lamps.map(l => l.position.clone())
   let pocket: Pocket | null = null
+  /** Phase 5: the Holy Ray makes the two pocket lamps (the church lights) stutter. */
+  let pocketLampScale = 1
   let indoorDim = 1
 
   return {
@@ -142,13 +152,14 @@ export function createWorld() {
     moonLight,
     rig,
     beacons,
-    pockets: { cellar: interiors.cellar, crypt: interiors.crypt, bedroom: interiors.bedroom, church: interiors.church },
+    pockets: { cellar: interiors.cellar, crypt: interiors.crypt, bedroom: interiors.bedroom, church: interiors.church, sewer: sewerPocketDef },
     get pocket() {
       return pocket
     },
     /** Move the pocket lamps into a sealed room (or back home with null); hides the village weather. */
     setPocket(p: Pocket | null) {
       pocket = p
+      p5.parts.setTunnelActive(p?.id === 'sewer')
       atmosphere.group.visible = !p
       forest.group.visible = !p
       for (let i = 0; i < 2; i++) {
@@ -179,6 +190,17 @@ export function createWorld() {
     isDeepWater,
     deckAt,
     edgeDistance,
+    /** Phase 5: multiplier on the two pocket lamps (1 = normal); the ray flicker drives it. */
+    setPocketLampScale(k: number) {
+      pocketLampScale = k
+    },
+    /** Phase 5: graphics quality thins the mist and leaves (0..1). */
+    setMistDensity(f: number) {
+      atmosphere.setDensity(f)
+    },
+    get mistDensity() {
+      return atmosphere.density
+    },
     setFogDensity(d: number) {
       ;(scene.fog as THREE.FogExp2).density = d
     },
@@ -196,7 +218,7 @@ export function createWorld() {
       }
       for (let i = 0; i < lamps.length; i++) {
         const n = valueNoise(t * 4.2 + i * 17, i, 5)
-        lamps[i]!.intensity = baseLamp[i]! * (0.82 + n * 0.32)
+        lamps[i]!.intensity = baseLamp[i]! * (0.82 + n * 0.32) * (i < 2 ? pocketLampScale * (pocket?.id === 'sewer' ? 0.5 : 1) : 1)
       }
       for (const a of animators) a(t, dt)
       for (const g of Object.values(rig.gates)) g.update(dt)

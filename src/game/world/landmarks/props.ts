@@ -12,8 +12,10 @@ export const propAnchors = {
   boulder: { x: 38, z: -48 },
 }
 
-function grate(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>, x: number, z: number, yaw: number): THREE.Group {
+function grate(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>, x: number, z: number, yaw: number, hinged = false): THREE.Group {
   const b = new Batch()
+  // Phase 5: the escape grate's bars are their own group on a hinge so the Bell Key can swing them up
+  const bars = hinged ? new Batch() : b
   const S = 2.3
   // stone kerb, black pit, rusty bars
   for (const [dx, dz, w, d] of [[0, -S / 2, S + 0.5, 0.25], [0, S / 2, S + 0.5, 0.25], [-S / 2, 0, 0.25, S], [S / 2, 0, 0.25, S]] as const) {
@@ -21,10 +23,18 @@ function grate(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>, x: number, z
   }
   b.add('earth', boxG(S - 0.1, 0.03, S - 0.1, 0x020304, { noise: 0 }), 0, 0, 0)
   for (let i = 0; i < 11; i++) {
-    b.add('iron', boxG(0.07, 0.07, S, 0x4a3a2f, { dark: 0.3, noise: 0.4, seed: i }), -S / 2 + 0.2 + i * ((S - 0.4) / 10), 0.05, 0)
+    bars.add('iron', boxG(0.07, 0.07, S, 0x4a3a2f, { dark: 0.3, noise: 0.4, seed: i }), -S / 2 + 0.2 + i * ((S - 0.4) / 10) + (hinged ? S / 2 : 0), 0.05, 0)
   }
-  for (let i = 0; i < 3; i++) b.add('iron', boxG(S, 0.06, 0.07, 0x3d3028, { noise: 0.3 }), 0, 0.1, -S / 2 + 0.35 + i * 0.8)
+  for (let i = 0; i < 3; i++) bars.add('iron', boxG(S, 0.06, 0.07, 0x3d3028, { noise: 0.3 }), hinged ? S / 2 : 0, 0.1, -S / 2 + 0.35 + i * 0.8)
   const g = b.build(mats)
+  if (hinged) {
+    const pivot = new THREE.Group()
+    pivot.name = 'sewer-grate-bars'
+    pivot.position.set(-S / 2, 0, 0)
+    pivot.add(bars.build(mats))
+    g.add(pivot)
+    ctx.rig.parts.sewerGrateBars = pivot
+  }
   g.position.set(x, ctx.heightAt(x, z) + 0.02, z)
   g.rotation.y = yaw
   return g
@@ -36,7 +46,7 @@ export function buildProps(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>, 
   out.name = 'props'
   const rnd = mulberry32(2024)
 
-  out.add(grate(ctx, mats, propAnchors.sewageGrate.x, propAnchors.sewageGrate.z, 0.2))
+  out.add(grate(ctx, mats, propAnchors.sewageGrate.x, propAnchors.sewageGrate.z, 0.2, true))
   out.add(grate(ctx, mats, propAnchors.churchGrate.x, propAnchors.churchGrate.z, -0.35))
 
   // Rock geometry: a lumpy icosahedron with weathered vertex colours

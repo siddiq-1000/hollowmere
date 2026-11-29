@@ -308,6 +308,8 @@ export const pocketAnchor: Record<string, P2> = {
   cellar: { x: house.hatch.x, z: house.hatch.z },
   bedroom: { x: house.stairs.x, z: house.stairs.z },
   church: { x: church.door.x, z: church.door.z },
+  /** Phase 5: moved along the tunnel's route above ground every frame by the escape glue. */
+  sewer: { x: CONFIG.landmarks.sewageGrate.x, z: CONFIG.landmarks.sewageGrate.z },
 }
 
 type Poly = ReadonlyArray<P2>

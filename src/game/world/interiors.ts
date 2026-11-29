@@ -16,7 +16,7 @@ import { makeCobbleTexture } from './textures'
  * The player is teleported in with a fade; each room has its own colliders and floor height.
  */
 export type Pocket = {
-  id: 'cellar' | 'crypt' | 'bedroom' | 'church'
+  id: 'cellar' | 'crypt' | 'bedroom' | 'church' | 'sewer'
   zone: Zone
   /** Where the player appears when entering, and where the exit prompt lives. */
   enter: { x: number; z: number; yaw: number }

@@ -24,6 +24,13 @@ export class CameraShake {
     this.tremorStrength = Math.max(this.tremorStrength, strength)
   }
 
+  /** Phase 5: Retry stops any tremor in flight (the third grave's shake, a Stone tremor). */
+  reset(): void {
+    this.tremor = 0
+    this.tremorStrength = 0
+    this.pitch = this.yaw = this.roll = 0
+  }
+
   get tremoring(): boolean {
     return this.tremor > 0
   }
