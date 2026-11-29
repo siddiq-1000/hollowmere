@@ -74,4 +74,7 @@ export const UI_TEXT = {
   qualityLow: "Low",
   qualityMedium: "Medium",
   qualityHigh: "High",
+  // Phase 6
+  changeSurvivor: "Change survivor",
+  survivorLabel: "Survivor",
 };

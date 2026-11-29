@@ -274,6 +274,8 @@ export class Phase5 {
   }
 
   /** E on the third grave from the gate. Elias told you not to. */
+  /** Phase 6: the grave's trap sprang on the survivor (a pain cue). */
+  onTrapSprung: (() => void) | null = null
   openThirdGrave(): boolean {
     if (this.h.quest.busy || !this.h.playing()) return false
     if (!this.trap.trigger()) return false
@@ -288,6 +290,7 @@ export class Phase5 {
       for (const e of events) {
         if (e.type === 'glitch') {
           shake.addTremor(e.shake, e.seconds)
+          this.onTrapSprung?.()
           audio.glitchSting()
           audio.stoneSlide()
         } else if (e.type === 'warning') {

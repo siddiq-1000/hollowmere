@@ -12,6 +12,8 @@ import { Player, type MoveIntent } from './player'
 import { Quest } from './quest'
 import type { ChurchEndingId } from './church'
 import { Phase5 } from './phase5'
+import { Phase6 } from './phase6'
+import type { Gender } from './survivor'
 import { Sanctuary } from './sanctuary'
 import { Settings, qualityProfile, type QualityProfile } from './settings'
 import { CameraShake } from './shake'
@@ -20,7 +22,7 @@ import { Ui } from './ui'
 import { createWorld, type World } from './world/world'
 import { landmarkRegionAt, waterProximity } from './world/terrain'
 
-export type GameState = 'title' | 'prologue' | 'intro' | 'playing' | 'caught' | 'ended'
+export type GameState = 'title' | 'select' | 'cutscene' | 'prologue' | 'intro' | 'playing' | 'caught' | 'ended'
 /** Phase 5: the church endings plus Ending 5, SECRET (the third grave). */
 export type EndingId = ChurchEndingId | 'secret'
 
@@ -71,6 +73,8 @@ export class Game {
   readonly phase5: Phase5
   /** Phase 5: master volume, look sensitivity and graphics quality (pause overlay). */
   readonly settings: Settings
+  /** Phase 6: survivor selection, the bus-stop cutscene and the survivor's voice. */
+  readonly phase6: Phase6
   /** Which main ending was reached last (null while playing). */
   endingId: EndingId | null = null
   readonly loop: GameLoop
@@ -90,6 +94,8 @@ export class Game {
   private perf = { acc: 0, n: 0, since: 0 }
   private wasLocked = false
   private pausedAt = -1
+  /** Set when a pointer-lock loss paused the game; the same Esc keydown must not toggle it back. */
+  private lockPaused = false
   private spawnYaw: number
   private lastHeartbeat = 0
   private lastBreath = 0
@@ -181,6 +187,15 @@ export class Game {
       sensitivity: v => this.settings.setSensitivity(v),
       quality: q => this.settings.setQuality(q),
     })
+    this.phase6 = new Phase6({
+      ui: this.ui,
+      audio: this.audio,
+      storage: safeStorage(),
+      shadows: () => this.quality.shadows,
+    })
+    this.sanctuary.onStrikeFelt = () => this.phase6.pain('jolt')
+    this.phase5.onTrapSprung = () => this.phase6.pain('jolt', true)
+    this.ui.onChangeSurvivor = () => this.changeSurvivor()
     this.applySettings(true)
     this.ui.onCoinTap(n => this.quest.pressSlot(n))
 
@@ -219,14 +234,55 @@ export class Game {
   }
 
   // ---- title / prologue / intro -------------------------------------------------------------
-  /** Called inside the "Click to begin" gesture: unlock audio, grab the pointer, run the prologue. */
+  /**
+   * Called inside the "Click to begin" gesture: unlock audio, then (Phase 6) the survivor selection,
+   * the bus-stop cutscene, the prologue text and the wake-up by the lake.
+   */
   begin(): void {
     if (this.state !== 'title') return
     this.audio.unlock()
     this.audio.setMasterVolume(this.settings.state.masterVolume)
+    this.openSelect(false)
+  }
+
+  // ---- Phase 6: survivor selection and the bus-stop cutscene ---------------------------------
+  /** The survivor being played ("male" / "female"); null until one is confirmed. */
+  get survivor(): Gender | null {
+    return this.phase6.choice.chosen
+  }
+  /** `again`: from the ending card's "Change survivor" (the prologue text is not repeated). */
+  private openSelect(again: boolean): void {
+    this.state = 'select'
+    this.controls.enabled = false
+    this.ui.setHudVisible(false)
+    this.ui.setPrompt(null)
+    // a Retry leaves the eyelids shut for the wake-up; the selection needs them open
+    this.ui.setEyelid(1)
+    this.phase6.openSelect(g => this.onSurvivorChosen(g, again))
+  }
+  private onSurvivorChosen(_g: Gender, again: boolean): void {
+    if (this.disposed || this.state !== 'select') return
+    // the confirm is a user gesture: grab the pointer now, for the wake-up later
     if (!this.controls.touchActive) this.controls.lockPointer()
+    this.state = 'cutscene'
+    this.phase6.playCutscene(() => this.onCutsceneDone(again))
+  }
+  private onCutsceneDone(again: boolean): void {
+    if (this.disposed || this.state !== 'cutscene') return
     this.state = 'prologue'
+    if (again) {
+      this.startIntro()
+      return
+    }
     void this.ui.playPrologue().then(() => this.startIntro())
+  }
+  /** Ending card: "Change survivor" resets the run, then selection -> cutscene -> wake-up. */
+  changeSurvivor(): void {
+    if (this.state !== 'caught' && this.state !== 'ended') return
+    this.resetRun()
+    this.audio.quietBeds()
+    void this.ui.fade(false, CONFIG.caught.retryFadeSeconds)
+    this.openSelect(true)
   }
 
   private startIntro(): void {
@@ -254,6 +310,8 @@ export class Game {
     for (const t of this.introTimers) clearTimeout(t)
     this.introTimers = []
     if (this.state === 'title') this.begin()
+    // Phase 6: an open selection takes the highlighted survivor; the cutscene is cut silently
+    this.phase6.abort()
     this.ui.abortPrologue()
     this.ui.setHudVisible(true)
     this.ui.setObjective(STORY.hud.defaultObjective)
@@ -280,6 +338,7 @@ export class Game {
     this.ui.setHideView(null)
     this.audio.setMuffle(false)
     this.audio.scareSting()
+    this.phase6.pain('hit', true)
     this.later(C.lungeSeconds * 700, () => void this.ui.fade(true, C.fadeSeconds))
     this.later((C.lungeSeconds * 0.7 + C.fadeSeconds) * 1000 + 350, () => {
       this.controls.unlockPointer()
@@ -317,6 +376,14 @@ export class Game {
    */
   restart(): void {
     if (this.state !== 'caught' && this.state !== 'ended') return
+    this.resetRun()
+    this.state = 'prologue'
+    this.startIntro()
+    void this.ui.fade(false, CONFIG.caught.retryFadeSeconds)
+    if (!this.controls.touchActive) this.controls.lockPointer()
+  }
+  /** Everything back to the first minute (shared by Retry and Phase 6's "Change survivor"). */
+  private resetRun(): void {
     for (const t of this.endTimers) clearTimeout(t)
     this.endTimers = []
     this.ui.hideEnding()
@@ -324,6 +391,7 @@ export class Game {
     this.quest.reset()
     this.sanctuary.reset()
     this.phase5.reset()
+    this.phase6.reset()
     this.shake.reset()
     this.endingId = null
     this.flashlight.reset()
@@ -343,10 +411,6 @@ export class Game {
     this.caughtT = 0
     this.controls.enabled = false
     this.ui.setEyelid(0)
-    this.state = 'prologue'
-    this.startIntro()
-    void this.ui.fade(false, CONFIG.caught.retryFadeSeconds)
-    if (!this.controls.touchActive) this.controls.lockPointer()
   }
   // ---- pause ---------------------------------------------------------------------------------
   private get canPause(): boolean {
@@ -388,7 +452,11 @@ export class Game {
       this.wasLocked = locked
       return
     }
-    if (this.wasLocked && !locked && this.canPause && !this.paused) this.pause()
+    if (this.wasLocked && !locked && this.state === 'cutscene') this.phase6.skipCutscene()
+    if (this.wasLocked && !locked && this.canPause && !this.paused) {
+      this.pause()
+      this.lockPaused = true
+    }
     this.wasLocked = locked
   }
   private readonly onCanvasDown = (): void => {
@@ -411,9 +479,24 @@ export class Game {
     if (f.pause && this.ui.letterOpen) {
       this.ui.closeLetter()
       this.pausedAt = now
+    } else if (f.pause && this.lockPaused && this.paused) {
+      // Esc both released the pointer lock (already paused) and arrived as a keydown
+      this.pausedAt = now
     } else if (f.pause && this.canPause && now - this.pausedAt > 250) {
       if (this.paused) this.resume()
       else this.pause()
+    }
+    this.lockPaused = false
+    if (this.state === 'select') {
+      // the selection overlay reads its own keys / clicks
+      this.intent = IDLE
+      return
+    }
+    if (this.state === 'cutscene') {
+      this.intent = IDLE
+      if (f.pause) this.phase6.skipCutscene()
+      else if (f.skip || f.interact) this.phase6.pressCutscene()
+      return
     }
     if (this.state === 'caught' || this.state === 'ended') {
       this.intent = IDLE
@@ -475,7 +558,7 @@ export class Game {
     let eye = a.eye + (b.eye - a.eye) * alpha
     let pitch = p.pitch
     let roll = p.bobX * 0.6
-    if (this.state === 'title' || this.state === 'prologue') {
+    if (this.state === 'title' || this.state === 'prologue' || this.state === 'select' || this.state === 'cutscene') {
       // slow idle drift while the title is up
       const t = this.time
       c.position.set(a.x, a.eye, a.z)
@@ -513,6 +596,15 @@ export class Game {
 
   // ---- render --------------------------------------------------------------------------------
   private render(alpha: number, dt: number): void {
+    if (this.state === 'select' || this.state === 'cutscene') {
+      // Phase 6: the stage replaces the village; the village's beds stay silent
+      this.time += dt
+      this.phase6.updateStage(dt, this.camera.aspect)
+      if (this.phase6.renderStage(this.renderer)) {
+        this.adaptResolution(dt)
+        return
+      }
+    }
     if (!this.paused) {
       this.time += dt
       this.tickIntro(dt)
@@ -522,6 +614,7 @@ export class Game {
         if (!this.phase5.locked) this.stealth.update(dt)
         if (this.state === 'playing') this.sanctuary.update(dt)
         if (this.state === 'playing') this.phase5.update(dt)
+        if (this.state === 'playing') this.updateVoice(dt)
       } else if (this.state === 'caught') {
         this.caughtT += dt
         this.stealth.update(dt)
@@ -540,7 +633,7 @@ export class Game {
   }
 
   private tickIntro(dt: number): void {
-    if (this.state === 'title' || this.state === 'prologue') return
+    if (this.state === 'title' || this.state === 'prologue' || this.state === 'select' || this.state === 'cutscene') return
     if (this.state === 'intro') {
       this.introT += dt
       const I = CONFIG.intro
@@ -591,6 +684,18 @@ export class Game {
       }
     }
     void dt
+  }
+
+  /** Phase 6: stumbles, grazes and the repeating panic lines while playing. */
+  private updateVoice(dt: number): void {
+    const p = this.player
+    const st = this.stealth
+    const threats = [...Object.values(st.monsters), ...(this.sanctuary.inside ? Object.values(st.churchMonsters) : [])]
+    this.phase6.update(
+      dt,
+      { stamina: p.stamina, exhausted: p.exhausted, batteryLow: this.flashlight.battery.low, fear: st.fear },
+      threats,
+    )
   }
 
   private updateAudio(dt: number): void {
@@ -657,6 +762,7 @@ export class Game {
     this.flashlight.light.castShadow = q.shadows
     this.flashlight.setShadowSize(Math.min(this.pr < 1.25 ? 512 : CONFIG.flashlight.shadowMapSize, q.shadowMapSize))
     this.world.setMistDensity(q.mistDensity)
+    this.phase6?.setShadows(q.shadows)
     this.perf = { acc: 0, n: 0, since: 0 }
   }
 
@@ -684,6 +790,7 @@ export class Game {
     this.stealth.dispose()
     this.sanctuary.dispose()
     this.phase5.dispose()
+    this.phase6.dispose()
     this.loop.stop()
     this.controls.dispose()
     window.removeEventListener('resize', this.onResize)

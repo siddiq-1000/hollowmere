@@ -1,6 +1,7 @@
 import { CONFIG } from '../config/config'
 import { clamp, lerp, mulberry32 } from '../core/util'
 import type { Surface } from './world/terrain'
+import { formantQ, formants, type VoicePlan } from './voice'
 
 const S = CONFIG.soundscape
 
@@ -51,6 +52,16 @@ export class AudioEngine {
   private ringT = 0
   private masterVolume = 1
   private dip: GainNode | null = null
+  /** Phase 6: the world mix ducks under the survivor's voice (between master and dip). */
+  private duck: GainNode | null = null
+  /** Phase 6: the survivor's voice bus, following the master volume / mute / pause. */
+  private voiceVol: GainNode | null = null
+  private readonly voices = new Set<{ nodes: AudioNode[]; srcs: AudioScheduledSourceNode[]; kind: VoicePlan['kind'] }>()
+  /** Phase 6: persistent cutscene sounds (lamp buzz, engine roar), stopped on cut / skip / reset. */
+  private sceneNodes: { nodes: AudioNode[]; srcs: AudioScheduledSourceNode[]; gain: GainNode }[] = []
+  private buzz: { gain: GainNode; nodes: AudioNode[]; srcs: AudioScheduledSourceNode[] } | null = null
+  /** Debug / tests: what the survivor has said and how many voices were released. */
+  readonly voiceStats = { spoken: 0, pain: 0, murmur: 0, breath: 0, released: 0, scene: 0 }
   /** Coin powers: Water hushes wet steps, Air mutes breath and floor creaks. Set by the quest layer. */
   mods = { water: false, waterNear: 0, air: false, waterStep: 0.12, reedStep: 0.4 }
   muted = false
@@ -94,7 +105,14 @@ export class AudioEngine {
     // Phase 5: a dip stage for pre-scare silences (independent of the master volume)
     this.dip = ctx.createGain()
     this.dip.gain.value = 1
-    this.master.connect(this.dip).connect(this.muffle).connect(comp).connect(ctx.destination)
+    // Phase 6: duck stage for the world under the survivor's voice; the voice joins after it
+    this.duck = ctx.createGain()
+    this.duck.gain.value = 1
+    this.voiceVol = ctx.createGain()
+    this.voiceVol.gain.value = 0
+    this.master.connect(this.duck).connect(this.dip).connect(this.muffle).connect(comp).connect(ctx.destination)
+    this.voiceVol.connect(this.dip)
+    this.voiceVol.gain.linearRampToValueAtTime(S.masterVolume * this.masterVolume, ctx.currentTime + 1.5)
     this.master.gain.linearRampToValueAtTime(S.masterVolume * this.masterVolume, ctx.currentTime + 4)
 
     // ---- wind: two bandpassed noise layers, slow gusts via LFOs
@@ -265,6 +283,7 @@ export class AudioEngine {
   setMasterVolume(v: number): void {
     this.masterVolume = clamp(v, 0, 1)
     if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : S.masterVolume * this.masterVolume, this.ctx.currentTime, 0.1)
+    if (this.ctx && this.voiceVol) this.voiceVol.gain.setTargetAtTime(this.muted ? 0 : S.masterVolume * this.masterVolume, this.ctx.currentTime, 0.1)
   }
 
   /** Pause (menu) fades everything out and suspends the clock; resume brings it back. */
@@ -274,12 +293,14 @@ export class AudioEngine {
     if (!ctx) return
     if (paused) {
       this.master.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05)
+      this.voiceVol?.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05)
       window.setTimeout(() => {
         if (this.pausedFlag && ctx.state === 'running') void ctx.suspend()
       }, 220)
     } else {
       void ctx.resume()
       this.master.gain.setTargetAtTime(this.muted ? 0 : S.masterVolume * this.masterVolume, ctx.currentTime, 0.15)
+      this.voiceVol?.gain.setTargetAtTime(this.muted ? 0 : S.masterVolume * this.masterVolume, ctx.currentTime, 0.15)
     }
   }
 
@@ -1208,5 +1229,282 @@ export class AudioEngine {
       this.dip.gain.cancelScheduledValues(ctx.currentTime)
       this.dip.gain.setValueAtTime(1, ctx.currentTime)
     }
+  }
+  // ---- Phase 6: the survivor's voice ------------------------------------------------------
+  /**
+   * Speak a voice plan: a sawtooth glottal source (with vibrato and spectral tilt) and breath noise,
+   * both through three parallel formant band-passes that glide from vowel to vowel. Every node is
+   * tracked and disconnected when the voice ends (or on `stopVoices`). Returns its length in ms.
+   */
+  speak(plan: VoicePlan, pan = 0): number {
+    const ctx = this.live()
+    if (!ctx || !this.voiceVol || this.muted || !plan.segments.length) return 0
+    const V = CONFIG.voice
+    const t0 = ctx.currentTime + 0.02
+    const nodes: AudioNode[] = []
+    const srcs: AudioScheduledSourceNode[] = []
+    const out = ctx.createGain()
+    out.gain.value = plan.gain
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = Math.min(plan.lowpassHz, plan.tiltHz * 2.4)
+    const pn = ctx.createStereoPanner()
+    pn.pan.value = clamp(pan, -1, 1)
+    out.connect(lp).connect(pn).connect(this.voiceVol)
+    // excitation: voiced buzz and breath
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    const tilt = ctx.createBiquadFilter()
+    tilt.type = 'lowpass'
+    tilt.frequency.value = plan.tiltHz
+    tilt.Q.value = 0.5
+    const amp = ctx.createGain()
+    amp.gain.value = 0
+    osc.connect(tilt).connect(amp)
+    const vib = ctx.createOscillator()
+    vib.frequency.value = plan.vibratoHz
+    const vibG = ctx.createGain()
+    vibG.gain.value = plan.f0 * 0.014
+    vib.connect(vibG).connect(osc.frequency)
+    const noise = ctx.createBufferSource()
+    noise.buffer = this.noise
+    noise.loop = true
+    const nhp = ctx.createBiquadFilter()
+    nhp.type = 'highpass'
+    nhp.frequency.value = 700
+    const nAmp = ctx.createGain()
+    nAmp.gain.value = 0
+    noise.connect(nhp).connect(nAmp)
+    nodes.push(out, lp, pn, tilt, amp, vibG, nhp, nAmp)
+    srcs.push(osc, vib, noise)
+    // the vocal tract: three formants
+    const bank = [0, 1, 2].map(i => {
+      const f = ctx.createBiquadFilter()
+      f.type = 'bandpass'
+      const g = ctx.createGain()
+      g.gain.value = V.formantGains[i]! * (i === 0 ? 2.2 : 3)
+      amp.connect(f)
+      nAmp.connect(f)
+      f.connect(g).connect(out)
+      nodes.push(f, g)
+      return f
+    })
+    let t = t0
+    plan.segments.forEach((sg, n) => {
+      const F = formants(plan.gender, sg.vowel)
+      const Q = formantQ(plan.gender, sg.vowel)
+      bank.forEach((f, i) => {
+        if (n === 0) {
+          f.frequency.setValueAtTime(F[i]!, t)
+          f.Q.setValueAtTime(Q[i]!, t)
+        } else {
+          f.frequency.setTargetAtTime(F[i]!, t, 0.025)
+          f.Q.setTargetAtTime(Q[i]!, t, 0.03)
+        }
+      })
+      osc.frequency.setValueAtTime(sg.f0From, t)
+      osc.frequency.linearRampToValueAtTime(sg.f0To, t + sg.seconds)
+      amp.gain.setTargetAtTime(sg.voiced ? sg.gain : 0, t, 0.012)
+      nAmp.gain.setTargetAtTime(sg.gain * plan.breathiness * (sg.voiced ? 0.5 : 1.8), t, 0.015)
+      t += sg.seconds
+    })
+    amp.gain.setTargetAtTime(0, t, 0.03)
+    nAmp.gain.setTargetAtTime(0, t, 0.04)
+    // consonant bursts ("ch"): tracked with the voice so a reset releases them too
+    for (const c of plan.consonants) {
+      const src = ctx.createBufferSource()
+      src.buffer = this.noise
+      const f = ctx.createBiquadFilter()
+      f.type = 'highpass'
+      f.frequency.value = c.hz
+      f.Q.value = 0.7
+      const g = ctx.createGain()
+      this.env(g, t0 + c.at, 0.004, c.gain, c.seconds)
+      src.connect(f).connect(g).connect(lp)
+      src.start(t0 + c.at, this.rnd() * 2)
+      nodes.push(f, g)
+      srcs.push(src)
+    }
+    const end = Math.max(t, t0 + plan.seconds) + 0.3
+    osc.start(t0)
+    vib.start(t0)
+    noise.start(t0, this.rnd() * 2)
+    for (const x of srcs) x.stop(end)
+    const v = { nodes, srcs, kind: plan.kind }
+    this.voices.add(v)
+    osc.onended = () => this.releaseVoice(v)
+    this.voiceStats.spoken++
+    this.voiceStats[plan.kind]++
+    if (plan.kind !== 'breath') this.duckFor(end - t0)
+    return (end - t0) * 1000
+  }
+  private releaseVoice(v: { nodes: AudioNode[]; srcs: AudioScheduledSourceNode[] }): void {
+    if (!this.voices.delete(v as never)) return
+    for (const x of v.srcs) {
+      x.onended = null
+      try {
+        x.stop()
+      } catch {
+        /* already stopped */
+      }
+      x.disconnect()
+    }
+    for (const n of v.nodes) n.disconnect()
+    this.voiceStats.released++
+  }
+  /** Voices currently holding audio nodes (0 after a reset). */
+  get activeVoices(): number {
+    return this.voices.size
+  }
+  /** Stop and disconnect every voice now (Retry, change of survivor, teardown). */
+  stopVoices(): void {
+    for (const v of Array.from(this.voices)) this.releaseVoice(v)
+    const ctx = this.ctx
+    if (ctx && this.duck) {
+      this.duck.gain.cancelScheduledValues(ctx.currentTime)
+      this.duck.gain.setValueAtTime(1, ctx.currentTime)
+    }
+  }
+  /** The world sinks a little under the voice, then comes back. */
+  private duckFor(seconds: number): void {
+    const ctx = this.ctx
+    if (!ctx || !this.duck) return
+    const t = ctx.currentTime
+    const g = this.duck.gain
+    g.cancelScheduledValues(t)
+    g.setValueAtTime(g.value, t)
+    g.setTargetAtTime(CONFIG.voice.duckLevel, t, 0.04)
+    g.setTargetAtTime(1, t + seconds, 0.25)
+  }
+  // ---- Phase 6: the bus-stop cutscene ------------------------------------------------------
+  private sceneVoice(nodes: AudioNode[], srcs: AudioScheduledSourceNode[], gain: GainNode): void {
+    this.sceneNodes.push({ nodes, srcs, gain })
+    this.voiceStats.scene++
+  }
+  /** The sodium lamp's mains buzz (on until `stopScene`); `setLampBuzz` follows its flicker. */
+  startLampBuzz(): void {
+    const ctx = this.live()
+    if (!ctx || this.buzz) return
+    const hz = CONFIG.cutscene.lampBuzzHz
+    const a = ctx.createOscillator()
+    a.type = 'sawtooth'
+    a.frequency.value = hz
+    const b = ctx.createOscillator()
+    b.type = 'square'
+    b.frequency.value = hz * 2
+    const bg = ctx.createGain()
+    bg.gain.value = 0.3
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.value = 1600
+    bp.Q.value = 0.7
+    const g = ctx.createGain()
+    g.gain.value = 0
+    a.connect(bp)
+    b.connect(bg).connect(bp)
+    bp.connect(g).connect(this.out(-0.35, 6000))
+    a.start()
+    b.start()
+    g.gain.setTargetAtTime(0.03, ctx.currentTime, 0.3)
+    this.buzz = { gain: g, nodes: [bg, bp, g], srcs: [a, b] }
+  }
+  setLampBuzz(level: number): void {
+    const ctx = this.ctx
+    if (!ctx || !this.buzz) return
+    this.buzz.gain.gain.setTargetAtTime(0.034 * clamp(level, 0, 1), ctx.currentTime, 0.015)
+  }
+  /** A crackle in the lamp as it stutters. */
+  lampCrackle(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(-0.35, 9000)
+    for (let i = 0; i < 3; i++) this.burst(t + i * 0.035, 0.03, 0.08, 'highpass', 3500, 0.8, dest)
+  }
+  /** Phone UI: the bars drop one by one, then a dead two-tone for "No service". */
+  signalDrop(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.05
+    const dest = this.out(0.2, 8000)
+    ;[1320, 1100, 880].forEach((f, i) => this.tone(f, t + i * 0.55, 0.09, 0.05, dest))
+    this.tone(440, t + 1.9, 0.22, 0.05, dest)
+    this.tone(330, t + 2.15, 0.34, 0.05, dest)
+  }
+  /** Headlights: an engine roaring up the road (cut off by `cutToBlack`). */
+  engineRoar(seconds = 1.2): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(0.34, t + seconds)
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(500, t)
+    lp.frequency.exponentialRampToValueAtTime(2200, t + seconds)
+    g.connect(lp).connect(this.out(-0.6, 9000))
+    const o = ctx.createOscillator()
+    o.type = 'sawtooth'
+    o.frequency.setValueAtTime(34, t)
+    o.frequency.exponentialRampToValueAtTime(118, t + seconds)
+    const o2 = ctx.createOscillator()
+    o2.type = 'square'
+    o2.frequency.setValueAtTime(51, t)
+    o2.frequency.exponentialRampToValueAtTime(176, t + seconds)
+    const o2g = ctx.createGain()
+    o2g.gain.value = 0.35
+    const n = this.loop(ctx, 0.7)
+    const ng = ctx.createGain()
+    ng.gain.value = 0.9
+    o.connect(g)
+    o2.connect(o2g).connect(g)
+    n.connect(ng).connect(g)
+    o.start(t)
+    o2.start(t)
+    this.sceneVoice([g, lp, o2g, ng], [o, o2, n], g)
+  }
+  /** Hard cut: every cutscene sound stops at once, one low thud, then silence. */
+  cutToBlack(): void {
+    const ctx = this.live()
+    this.stopScene()
+    if (!ctx) return
+    this.thump(ctx.currentTime + 0.01, 70, 28, 0.6, 0.35, this.out(0, 400))
+  }
+  /** Stop the lamp buzz and any engine without a sound (skip / reset / teardown). */
+  stopScene(): void {
+    const all = this.sceneNodes.splice(0)
+    if (this.buzz) all.push(this.buzz)
+    this.buzz = null
+    for (const v of all) {
+      for (const x of v.srcs) {
+        try {
+          x.stop()
+        } catch {
+          /* already stopped */
+        }
+        x.disconnect()
+      }
+      for (const n of v.nodes) n.disconnect()
+    }
+  }
+  /** Cutscene sounds still holding nodes (0 after a cut or skip). */
+  get activeSceneSounds(): number {
+    return this.sceneNodes.length + (this.buzz ? 1 : 0)
+  }
+  /** The village's beds (wind, water, breath) sink while the bus stop plays after a retry. */
+  quietBeds(): void {
+    const ctx = this.ctx
+    if (!ctx || !this.wind) return
+    const t = ctx.currentTime
+    this.wind.gain.gain.setTargetAtTime(0, t, 0.2)
+    this.wind.whistle.gain.setTargetAtTime(0, t, 0.2)
+    this.water.gain.gain.setTargetAtTime(0, t, 0.2)
+    this.breath.gain.gain.setTargetAtTime(0, t, 0.2)
+  }
+  /** Retry / new survivor: no voice or cutscene sound survives. */
+  resetPhase6(): void {
+    this.stopVoices()
+    this.stopScene()
   }
 }

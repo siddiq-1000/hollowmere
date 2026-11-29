@@ -467,4 +467,82 @@ export const CONFIG = {
       high: { pixelRatio: 2, shadows: true, shadowMapSize: 1024, mistDensity: 1 },
     },
   },
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 6 ADDITIONS. Survivor selection, the bus-stop intro cutscene and the
+  // survivor's synthesised voice (pain cues, breath, repeating panic lines).
+  // ───────────────────────────────────────────────────────────────────────────
+  survivor: {
+    storageKey: "hollowmere.survivor.v1",
+    defaultGender: "male",
+    /** Turntable sway of the two previews (radians, radians/second). */
+    previewSway: 0.42,
+    previewSwaySpeed: 0.45,
+  },
+  cutscene: {
+    /** Beat start times (seconds of cutscene time). */
+    beats: {
+      busstop: 0,
+      signal: 3.6,
+      stalk: 7.2,
+      lunge: 9.6,
+      headlights: 10.4,
+      black: 11.6,
+      done: 13.0,
+    },
+    /** First Space/Enter/E/click: fast-forward at this rate; a second press skips to black. */
+    fastForwardRate: 4,
+    /** How long the screen stays black after a skip before the prologue takes over. */
+    skipBlackSeconds: 0.35,
+    lampBuzzHz: 120,
+    /** The lamp drops out just before the figure is revealed (seconds into the stalk beat). */
+    lampDropoutAt: 0.45,
+    lampDropoutSeconds: 0.5,
+  },
+  voice: {
+    /** Glottal pitch, breathiness and loudness per survivor. */
+    profiles: {
+      male: { f0: 108, breathiness: 0.22, gain: 0.5, tiltHz: 3000, vibratoHz: 5.2 },
+      female: { f0: 218, breathiness: 0.34, gain: 0.46, tiltHz: 4200, vibratoHz: 5.8 },
+    },
+    /** First three formants (Hz) per vowel (Peterson & Barney style averages). */
+    formants: {
+      male: {
+        a: [730, 1090, 2440],
+        o: [570, 840, 2410],
+        u: [300, 870, 2240],
+        uh: [640, 1190, 2390],
+        i: [270, 2290, 3010],
+        ng: [280, 1150, 2350],
+      },
+      female: {
+        a: [850, 1220, 2810],
+        o: [590, 920, 2710],
+        u: [370, 950, 2670],
+        uh: [760, 1400, 2780],
+        i: [310, 2790, 3310],
+        ng: [330, 1350, 2750],
+      },
+    },
+    formantBandwidths: [90, 110, 160],
+    formantGains: [1, 0.55, 0.28],
+    /** While the survivor speaks the rest of the mix ducks to this level. */
+    duckLevel: 0.6,
+    painCooldownSeconds: 1.4,
+    painSubtitleSeconds: 1.2,
+    /** "Injury" is a short-lived shock level (0..1); it never kills, it only frightens. */
+    injury: { hit: 0.45, jolt: 0.25, stumble: 0.18, decayPerSecond: 0.012, injuredAt: 0.3 },
+    panic: {
+      firstDelaySeconds: 6,
+      minIntervalSeconds: 26,
+      maxIntervalSeconds: 38,
+      subtitleSeconds: 3.4,
+      lowStamina: 0.18,
+      stalkedFear: 0.45,
+    },
+    murmur: { syllableSeconds: 0.17, gain: 0.2, lowpassHz: 1700 },
+    breath: { minSeconds: 5, maxSeconds: 9, gain: 0.16 },
+    /** A hunter that closes to this range while chasing "grazes" you (pain, no damage). */
+    grazeRange: 2.4,
+    grazeCooldownSeconds: 8,
+  },
 };

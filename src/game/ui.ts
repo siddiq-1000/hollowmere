@@ -1,4 +1,5 @@
 import { CONFIG } from '../config/config'
+import type { Gender } from './survivor'
 import { STORY } from '../config/story'
 import { UI_TEXT } from '../config/ui-text'
 import type { InputMethod } from './controls'
@@ -123,10 +124,29 @@ export class Ui {
         <div class="dial-card"><div class="dial-title">${UI_TEXT.dialTitle}</div><div class="dial-prompt"></div><div class="dial-options"></div><div class="dial-gold"></div><div class="dial-hint"></div></div>
       </div>
       <div id="fade"></div>
-      <div id="ending" class="overlay hidden"><h1 class="end-title"></h1><p class="end-line"></p><button type="button" id="retry"></button><p class="end-hint">${UI_TEXT.endingHint}</p></div>
+      <div id="ending" class="overlay hidden"><h1 class="end-title"></h1><p class="end-line"></p><button type="button" id="retry"></button><button type="button" id="change-survivor" class="change-survivor">${esc(UI_TEXT.changeSurvivor)}</button><p class="end-hint">${UI_TEXT.endingHint}</p></div>
       <div id="letter" class="overlay hidden"><div class="parchment"><div class="letter-lines"></div><div class="letter-close"></div></div></div>
       <div id="title" class="overlay hidden"></div>
       <div id="prologue" class="overlay hidden"></div>
+      <div id="survivor" class="overlay hidden" role="dialog" aria-label="${esc(STORY.survivors.title)}">
+        <h2 class="sv-title">${esc(STORY.survivors.title)}</h2>
+        <div class="sv-cards" role="radiogroup">${(['male', 'female'] as const)
+          .map(g => {
+            const d = STORY.survivors[g]
+            return `<button type="button" class="sv-card" data-gender="${g}" role="radio"><span class="sv-label">${esc(d.label)}</span><span class="sv-name">${esc(d.name)}</span><span class="sv-blurb">${esc(d.blurb)}</span></button>`
+          })
+          .join('')}</div>
+        <p class="sv-hint">${esc(STORY.survivors.hint)}</p>
+      </div>
+      <div id="cutscene" class="hidden" aria-hidden="true">
+        <div class="cs-bar top"></div><div class="cs-bar bottom"></div>
+        <div class="cs-phone"><span class="cs-clock">${esc(STORY.busStop.clock)}</span><span class="cs-bars"><i></i><i></i><i></i><i></i></span><span class="cs-noservice">${esc(STORY.busStop.noService)}</span></div>
+        <div class="cs-caption"></div>
+        <div class="cs-flare"></div>
+        <div class="cs-black"></div>
+        <div class="cs-hint"></div>
+      </div>
+      <div id="voice-sub" aria-live="polite"></div>
       <div id="pause" class="overlay hidden">
         <h2>${UI_TEXT.paused}</h2><button type="button" id="resume">${UI_TEXT.resume}</button>
         <div id="settings" class="settings" aria-label="${UI_TEXT.settingsTitle}">
@@ -612,6 +632,14 @@ export class Ui {
     btn.textContent = e.retryLabel
     this.onEndingRetry = onRetry
     btn.onclick = () => this.onEndingRetry?.()
+    const change = this.endingEl.querySelector<HTMLButtonElement>('#change-survivor')
+    if (change) {
+      change.classList.toggle('hidden', !this.onChangeSurvivor)
+      change.onclick = e => {
+        e.stopPropagation()
+        if (this.endingVisible) this.onChangeSurvivor?.()
+      }
+    }
     this.endingEl.classList.remove('hidden')
     this.endingEl.classList.add('in')
     btn.focus({ preventScroll: true })
@@ -816,4 +844,175 @@ export class Ui {
   setInputMethod(m: InputMethod): void {
     document.body.dataset.input = m
   }
+  // ---- Phase 6: survivor selection, the bus-stop cutscene, the survivor's voice --------------
+  /** Set by the game: the ending card's "Change survivor" button. */
+  onChangeSurvivor: (() => void) | null = null
+  private svKeys: ((e: KeyboardEvent) => void) | null = null
+  private svHandlers: { highlight(g: Gender): void; choose(g: Gender): void } | null = null
+  private voiceToken = 0
+  /** How many voice subtitles were shown (debug / walkthroughs). */
+  voiceLines = 0
+  private get svEl(): HTMLElement {
+    return this.root.querySelector<HTMLElement>('#survivor')!
+  }
+  private get csEl(): HTMLElement {
+    return this.root.querySelector<HTMLElement>('#cutscene')!
+  }
+  /** MALE on the left, FEMALE on the right; arrows / A-D move, Enter / Space / E / click confirm. */
+  showSurvivorSelect(highlight: Gender, h: { highlight(g: Gender): void; choose(g: Gender): void }): void {
+    this.hideSurvivorSelect()
+    const el = this.svEl
+    this.svHandlers = h
+    el.classList.remove('hidden', 'leaving')
+    this.setSurvivorHighlight(highlight)
+    const armedAt = performance.now() + 350
+    for (const b of Array.from(el.querySelectorAll<HTMLButtonElement>('.sv-card'))) {
+      const g = b.dataset.gender as Gender
+      b.disabled = false
+      b.onclick = e => {
+        e.stopPropagation()
+        if (performance.now() < armedAt) return
+        this.svHandlers?.choose(g)
+      }
+      b.onpointerenter = () => this.svHandlers?.highlight(g)
+      b.onfocus = () => this.svHandlers?.highlight(g)
+    }
+    this.svKeys = (e: KeyboardEvent) => {
+      if (e.repeat || !this.svHandlers) return
+      const cur = (el.querySelector<HTMLElement>('.sv-card.active')?.dataset.gender as Gender) ?? highlight
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.svHandlers.highlight('male')
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.svHandlers.highlight('female')
+      else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') {
+        if (performance.now() < armedAt) return
+        e.preventDefault()
+        this.svHandlers.choose(cur)
+      } else return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    window.addEventListener('keydown', this.svKeys, true)
+    el.querySelector<HTMLButtonElement>(`.sv-card[data-gender="${highlight}"]`)?.focus({ preventScroll: true })
+  }
+  setSurvivorHighlight(g: Gender): void {
+    for (const b of Array.from(this.svEl.querySelectorAll<HTMLButtonElement>('.sv-card'))) {
+      const on = b.dataset.gender === g
+      b.classList.toggle('active', on)
+      b.setAttribute('aria-checked', String(on))
+    }
+  }
+  /** Fade the selection away (the chosen card stays lit for a moment). */
+  hideSurvivorSelect(): void {
+    if (this.svKeys) window.removeEventListener('keydown', this.svKeys, true)
+    this.svKeys = null
+    this.svHandlers = null
+    const el = this.svEl
+    if (el.classList.contains('hidden')) return
+    for (const b of Array.from(el.querySelectorAll<HTMLButtonElement>('.sv-card'))) b.disabled = true
+    el.classList.add('leaving')
+    setTimeout(() => {
+      if (!this.svHandlers) el.classList.add('hidden')
+    }, 500)
+  }
+  get survivorVisible(): boolean {
+    return !this.svEl.classList.contains('hidden') && !this.svEl.classList.contains('leaving')
+  }
+  get survivorHighlight(): Gender | null {
+    return (this.svEl.querySelector<HTMLElement>('.sv-card.active')?.dataset.gender as Gender) ?? null
+  }
+  showCutscene(): void {
+    const el = this.csEl
+    el.classList.remove('hidden')
+    el.classList.add('in')
+    el.dataset.beat = ''
+    this.setCutsceneCaption('')
+    this.setCutsceneSignal(4, false)
+    this.setCutscenePhone(false)
+    this.setCutsceneGlare(0)
+    this.setCutsceneBlack(false)
+    this.setCutsceneHint(STORY.busStop.skipHint, false)
+  }
+  setCutsceneBeat(beat: string): void {
+    this.csEl.dataset.beat = beat
+  }
+  setCutsceneCaption(text: string): void {
+    const c = this.csEl.querySelector<HTMLElement>('.cs-caption')!
+    if (c.textContent === text) return
+    c.classList.remove('show')
+    c.textContent = text
+    if (text) {
+      void c.offsetWidth
+      c.classList.add('show')
+    }
+  }
+  setCutsceneSignal(bars: number, noService: boolean): void {
+    const bs = this.csEl.querySelectorAll<HTMLElement>('.cs-bars i')
+    bs.forEach((b, i) => b.classList.toggle('on', i < bars))
+    this.csEl.querySelector('.cs-phone')!.classList.toggle('dead', noService)
+  }
+  setCutscenePhone(on: boolean): void {
+    this.csEl.querySelector('.cs-phone')!.classList.toggle('show', on)
+  }
+  setCutsceneGlare(k: number): void {
+    this.csEl.style.setProperty('--glare', k.toFixed(3))
+  }
+  setCutsceneBlack(on: boolean): void {
+    this.csEl.classList.toggle('black', on)
+  }
+  setCutsceneHint(text: string, ff: boolean): void {
+    const h = this.csEl.querySelector<HTMLElement>('.cs-hint')!
+    h.textContent = text
+    h.classList.toggle('ff', ff)
+  }
+  hideCutscene(): void {
+    const el = this.csEl
+    el.classList.add('hidden')
+    el.classList.remove('in', 'black')
+    el.dataset.beat = ''
+    this.setCutsceneGlare(0)
+  }
+  get cutsceneVisible(): boolean {
+    return !this.csEl.classList.contains('hidden')
+  }
+  get cutsceneCaption(): string {
+    return this.csEl.querySelector('.cs-caption')!.textContent ?? ''
+  }
+  /**
+   * The survivor's own words in Special Elite, above the story subtitles: a red, shaken flash for a
+   * pain cue; a slow, trembling line for a panic line.
+   */
+  voiceLine(text: string, kind: 'pain' | 'panic', seconds: number): void {
+    const el = this.root.querySelector<HTMLElement>('#voice-sub')!
+    const token = ++this.voiceToken
+    el.textContent = text
+    el.className = ''
+    void el.offsetWidth
+    el.classList.add('show', kind)
+    this.voiceLines++
+    setTimeout(() => {
+      if (token === this.voiceToken) el.classList.remove('show')
+    }, seconds * 1000)
+  }
+  get voiceLineText(): string {
+    const el = this.root.querySelector<HTMLElement>('#voice-sub')!
+    return el.classList.contains('show') ? (el.textContent ?? '') : ''
+  }
+  get voiceLineKind(): string {
+    const el = this.root.querySelector<HTMLElement>('#voice-sub')!
+    return el.classList.contains('pain') ? 'pain' : el.classList.contains('panic') ? 'panic' : ''
+  }
+  clearVoiceLine(): void {
+    this.voiceToken++
+    const el = this.root.querySelector<HTMLElement>('#voice-sub')!
+    el.className = ''
+    el.textContent = ''
+  }
+  /** A brief red edge on a pain cue. */
+  painFlash(): void {
+    const v = this.root.querySelector<HTMLElement>('#vignette')!
+    v.classList.remove('pain')
+    void v.offsetWidth
+    v.classList.add('pain')
+    setTimeout(() => v.classList.remove('pain'), 600)
+  }
+
 }

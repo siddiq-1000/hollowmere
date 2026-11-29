@@ -36,6 +36,8 @@ const idle = () =>
   ev(async () => {
     const g = window.__hollowmere
     await new Promise(r => setTimeout(r, 450))
+    // let the game poll the latched key first (software GL frames can be slow)
+    for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(() => r()))
     const t0 = performance.now()
     while (g.quest.busy && performance.now() - t0 < 15000) await new Promise(r => setTimeout(r, 40))
     await new Promise(r => setTimeout(r, 120))

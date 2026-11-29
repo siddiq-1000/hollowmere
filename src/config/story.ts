@@ -440,4 +440,46 @@ export const STORY = {
     prompt: "Open the third grave",
     note: "The slab shifts under your hands...",
   },
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 6 ADDITIONS. Survivor selection, the bus stop, and the survivor's voice.
+  // ───────────────────────────────────────────────────────────────────────────
+  survivors: {
+    title: "CHOOSE YOUR SURVIVOR",
+    hint: "\u2190 \u2192 to choose \u00b7 Enter or click to begin",
+    male: {
+      label: "MALE",
+      name: "The Commuter",
+      blurb: "Dark tailored suit, black tie. Missed the last train. The last bus is late.",
+    },
+    female: {
+      label: "FEMALE",
+      name: "The Night-Shift Traveler",
+      blurb: "Long golden hair, dark emerald coat. Twelve hours on her feet. The last bus is late.",
+    },
+  },
+  busStop: {
+    captions: {
+      busstop: "11:52 PM. The shift is over. The last bus is late.",
+      signal: "One bar. Then none.",
+      stalk: "The streetlamp buzzes. Something stands behind the glass.",
+      lunge: "",
+      headlights: "",
+    },
+    clock: "11:52",
+    noService: "NO SERVICE",
+    skipHint: "Space \u2014 fast-forward \u00b7 again to skip",
+    fastForward: "Fast-forward \u203a\u203a",
+  },
+  voiceLines: {
+    pain: {
+      hit: "Ouch!",
+      jolt: "Ooh\u2014!",
+      stumble: "Ngh!",
+    },
+    panic: [
+      "Why am I here?",
+      "I have to go home...",
+      "Is there any way to get out of this place?",
+    ],
+  },
 };

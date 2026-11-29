@@ -330,12 +330,15 @@ export class Sanctuary {
     }
   }
 
+  /** Phase 6: the ward strike shook the survivor (inside the church). */
+  onStrikeFelt: (() => void) | null = null
   private onStrike(kind: MonsterKind): void {
     const { audio, ui, shake, player } = this.h
     this.parts.ward.flash()
     const m = this.h.stealth.churchMonsters[kind]
     audio.wardStrike(audio.panTo(m.x, m.z))
     shake.addTremor(this.inside ? 0.7 : 0.1, 0.45)
+    if (this.inside) this.onStrikeFelt?.()
     if (this.inside) {
       ui.setWard(this.inBooth ? STORY.hud.boothShieldActiveText : T.outsideWard, true)
       if (this.inBooth) ui.showToast(T.strike, 1200)
