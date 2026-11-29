@@ -66,6 +66,10 @@ export class Quest {
   onCoinCollected: ((coinId: string) => void) | null = null
   /** Phase 3 hook: a power was started. */
   onPowerStarted: ((coinId: string) => void) | null = null
+  /** Phase 4 hook: use on the open church doors (walks into the church interior). */
+  onChurchDoors: (() => void) | null = null
+  /** Phase 4 hook: the Bell Key just unlocked the church doors. */
+  onChurchUnlocked: (() => void) | null = null
   private readonly hollow: Zone
   private haulShown = 0
   private haulTarget = 0
@@ -176,7 +180,7 @@ export class Quest {
         z: gate.z,
         radius: id === 'house_door' ? 2.8 : 3.4,
         available: () => !gate.open || isChurch,
-        prompt: () => this.prompt(gate.open ? 'Look inside' : def.prompt),
+        prompt: () => this.prompt(gate.open ? (isChurch && this.onChurchDoors ? STORY.churchInterior.enterPrompt : 'Look inside') : def.prompt),
         onUse: () => this.useGate(id as LockId),
       })
     }
@@ -186,7 +190,10 @@ export class Quest {
     if (this.busy) return
     const gate = this.w.rig.gates[id]!
     if (gate.open) {
-      if (id === 'church_doors') this.ui.showMessage(STORY.churchLines.darkInside, 4200)
+      if (id === 'church_doors') {
+        if (this.onChurchDoors) this.onChurchDoors()
+        else this.ui.showMessage(STORY.churchLines.darkInside, 4200)
+      }
       return
     }
     const r = this.progress.tryUnlock(id)
@@ -198,6 +205,7 @@ export class Quest {
     this.audio.gateOpen(id !== 'house_door')
     gate.setOpen(true)
     this.ui.showToast(STORY.pickups.gateOpened.replace('{gate}', STORY.gates[id].name))
+    if (id === 'church_doors') this.onChurchUnlocked?.()
   }
 
   // ---- pickups -------------------------------------------------------------------------------
@@ -795,6 +803,7 @@ export class Quest {
     rig.parts.cellar.chest.setOpen(false)
     rig.parts.crypt.niche.setOpen(false)
     rig.parts.house.hatch.setOpen(false)
+    rig.parts.church?.reset()
     this.w.setPocket(null)
     this.w.beacons.show([], false)
     this.bellPoints = []

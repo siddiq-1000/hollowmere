@@ -11,7 +11,9 @@ import type { Quest } from './quest'
 import { ThreatDirector, type ThreatPlan } from './threats'
 import type { Ui } from './ui'
 import { HOUSE } from './world/floors'
-import { fountain, fountainSpots, graveyard, hideSpots, houseAt, pocketAnchor, type HideSpotDef } from './world/layout'
+import type { ChurchWave } from './church'
+import { churchHideSpots, churchInterior, fountain, fountainSpots, graveyard, hideSpots, houseAt, pocketAnchor, type HideSpotDef } from './world/layout'
+import type { ChurchParts } from './world/churchInterior'
 import { MonsterView } from './world/monsterView'
 import { bridgeSpec, deckAt, heightAt } from './world/terrain'
 import type { World } from './world/world'
@@ -72,6 +74,18 @@ export class Stealth {
   private readonly saved: boolean[]
   private readonly unregister: Array<() => void> = []
   private epoch = 0
+  // ---- Phase 4: the church assault ----------------------------------------------------------
+  /** The hunters that come into the church one by one (their own copies, walking the church pocket). */
+  readonly churchMonsters: Record<MonsterKind, Monster>
+  private readonly churchViews: Record<MonsterKind, MonsterView>
+  private readonly churchStride: Record<MonsterKind, number> = { caretaker: 0, lurker: 0, stalker: 0, sentinel: 0 }
+  /** True while the player stands in the booth under the Elemental Sanctuary Ward. */
+  churchSafe: () => boolean = () => false
+  /** A church hunter struck the ward. */
+  onChurchStrike: ((kind: MonsterKind) => void) | null = null
+  /** The church hunter of the current wave has left. */
+  onChurchGone: ((kind: MonsterKind) => void) | null = null
+  private readonly churchSpots = churchHideSpots.map(s => ({ id: s.id, x: s.search.x, z: s.search.z }))
 
   constructor(private readonly h: StealthHost) {
     const w = h.world
@@ -92,6 +106,21 @@ export class Stealth {
       v.group.visible = false
       w.scene.add(v.group)
       this.views[k] = v
+    }
+    const cw = this.churchWorld()
+    const chost = {
+      percept: () => this.churchPercept(),
+      discover: (id: string) => this.hiding.spotId === id && this.hiding.discovered(id, this.air),
+      spots: () => this.churchSpots,
+    }
+    this.churchMonsters = {} as Record<MonsterKind, Monster>
+    this.churchViews = {} as Record<MonsterKind, MonsterView>
+    for (const k of KINDS) {
+      this.churchMonsters[k] = new Monster(k, cw, chost)
+      const v = new MonsterView(k)
+      v.group.visible = false
+      w.scene.add(v.group)
+      this.churchViews[k] = v
     }
     this.registerHideSpots()
     h.quest.onCoinCollected = id => {
@@ -212,6 +241,10 @@ export class Stealth {
       noise = p.noiseRadius * 0.35
     } else if (zone === 'bedroom') {
       noise = p.noiseRadius * 0.6
+    } else if (zone === 'church') {
+      // hallowed ground: the village hunters do not follow you in (the church has its own assault)
+      hidden = true
+      noise = 0
     }
     const d = deckAt(p.x, p.z)
     const onDeck = !!d && Math.abs(d.l) <= bridgeSpec.deckHalfWidth + 0.05
@@ -222,7 +255,7 @@ export class Stealth {
       hidden,
       spotId,
       noise,
-      lit: this.h.flashlight.battery.on && !(zone && SHELTERED.has(zone)),
+      lit: this.h.flashlight.battery.on && !(zone && (SHELTERED.has(zone) || zone === 'church')),
       ember: this.h.quest.powers.isActive('coin_ember'),
       inDeep,
     }
@@ -253,7 +286,7 @@ export class Stealth {
           radius: S.interactRadius,
           zone: spot.zone ?? 'world',
           available: () => !this.hiding.hidden && !this.caught && !h.quest.busy && this.spotOpen(spot),
-          prompt: () => h.ui.promptFor(h.method(), `${STORY.hud.interactPrompt} - ${STORY.hiding.prompts[spot.id] ?? 'Hide'}`),
+          prompt: () => h.ui.promptFor(h.method(), `${STORY.hud.interactPrompt} - ${STORY.hiding.prompts[spot.id] ?? STORY.churchHiding[spot.id] ?? 'Hide'}`),
           onUse: () => this.enter(spot),
         }),
       )
@@ -285,9 +318,9 @@ export class Stealth {
         if (epoch !== this.epoch || this.caught) return
         const p = h.player
         p.frozen = true
-        p.eyeOverride = (S.hideEye as Record<string, number>)[spot.kind] ?? 1.2
+        p.eyeOverride = (S.hideEye as Record<string, number>)[spot.kind] ?? (CONFIG.church.hideEye as Record<string, number>)[spot.kind] ?? 1.2
         p.floorOverride = spot.kind === 'boat' ? (spot.floorY ?? 0.02) : null
-        p.place(spot.x, spot.z, spot.yaw, spot.zone === 'bedroom' ? p.zone : null)
+        p.place(spot.x, spot.z, spot.yaw, spot.zone && spot.zone !== 'world' ? p.zone : null)
         p.pitch = 0
         this.hiding.enter(spot.id, witnessed, quiet)
         h.ui.setHideView(spot.kind)
@@ -326,7 +359,7 @@ export class Stealth {
     p.frozen = false
     p.eyeOverride = null
     p.floorOverride = null
-    if (spot) p.place(spot.exit.x, spot.exit.z, spot.exit.yaw, spot.zone === 'bedroom' ? p.zone : null)
+    if (spot) p.place(spot.exit.x, spot.exit.z, spot.exit.yaw, spot.zone && spot.zone !== 'world' ? p.zone : null)
     p.pitch = 0
     h.ui.setHideView(null)
     h.audio.setMuffle(false)
@@ -403,6 +436,16 @@ export class Stealth {
     }
     this.fire(by, how)
   }
+  /** A church hunter got the player: its position is already in church-pocket coordinates. */
+  private catchRaw(m: Monster, how: 'contact' | 'search'): void {
+    if (this.caught) return
+    const by = { x: m.x, z: m.z }
+    if (this.h.quest.busy) {
+      this.pendingCaught = { by, how }
+      return
+    }
+    this.fire(by, how)
+  }
   private fire(by: { x: number; z: number }, how: 'contact' | 'search'): void {
     if (this.caught) return
     this.caught = true
@@ -455,7 +498,21 @@ export class Stealth {
       }
       this.footsteps(m, k, dt)
     }
-    this.fear = this.hiding.hidden ? fear * 0.85 : fear
+    for (const k of KINDS) {
+      if (this.caught || this.pendingCaught) break
+      const m = this.churchMonsters[k]
+      if (!m.active) continue
+      m.update(dt)
+      for (const e of m.drain()) this.onChurchEvent(m, e)
+      if (this.caught || this.pendingCaught) break
+      if (m.state !== 'dormant' && this.zoneId === 'church') {
+        const f = clamp(1 - m.distance / CONFIG.audio.heartbeatNearRadius, 0, 1)
+        fear = Math.max(fear, Math.pow(f, 1.1) * (STATE_FEAR[m.state] ?? 0.5))
+        if (!nearest || m.distance < nearest.distance) nearest = m
+      }
+      this.churchFootsteps(m, k, dt)
+    }
+    this.fear = this.hiding.hidden || this.churchSafe() ? fear * 0.85 : fear
     this.updateOverhead(dt)
     this.updateBreath(nearest)
     this.updateBell(dt, nearest)
@@ -502,16 +559,17 @@ export class Stealth {
       return
     }
     const level = clamp(1 - nearest.distance / T.breathRange, 0, 1)
-    a.monsterBreath(level, level > 0 ? this.panOf(nearest.x, nearest.z) : 0)
+    const church = this.isChurchMonster(nearest)
+    a.monsterBreath(level, level > 0 ? (church ? a.panTo(nearest.x, nearest.z) : this.panOf(nearest.x, nearest.z)) : 0)
   }
   /** Coin of Hollow Iron: a soft directional chime when something comes close to your cover. */
   private updateBell(dt: number, nearest: Monster | null): void {
     this.bellT = Math.max(0, this.bellT - dt)
     const z = this.zoneId
-    const sheltered = this.hiding.hidden || (!!z && SHELTERED.has(z))
+    const sheltered = this.hiding.hidden || (!!z && SHELTERED.has(z)) || this.churchSafe()
     if (!sheltered || !this.h.quest.powers.isActive('coin_bell') || !nearest || this.bellT > 0) return
     if (nearest.distance > S.bellWarnRadius) return
-    const pan = this.panOf(nearest.x, nearest.z)
+    const pan = this.isChurchMonster(nearest) ? this.h.audio.panTo(nearest.x, nearest.z) : this.panOf(nearest.x, nearest.z)
     this.h.audio.hollowChime(pan, 1 - nearest.distance / S.bellWarnRadius * 0.6)
     this.h.ui.pulseThreatTick(pan)
     this.bellT = S.bellChimeSeconds
@@ -527,6 +585,123 @@ export class Stealth {
       }
       v.update(m, w.groundY(m.x, m.z), this.time, dt)
     }
+    for (const k of KINDS) {
+      const m = this.churchMonsters[k]
+      const v = this.churchViews[k]
+      if (!m.active) {
+        if (v.group.visible) v.group.visible = false
+        continue
+      }
+      v.update(m, 0, this.time, dt)
+    }
+  }
+
+  // ---- Phase 4: the church assault -----------------------------------------------------------
+  private get churchParts(): ChurchParts | undefined {
+    return this.h.world.rig.parts.church as ChurchParts | undefined
+  }
+  private isChurchMonster(m: Monster): boolean {
+    return this.churchMonsters[m.kind] === m
+  }
+  /** The church pocket as the hunters walk it: its own walls and pews, its own line of sight. */
+  private churchWorld(): MonsterWorld {
+    const zone = this.h.world.pockets.church.zone
+    const clampZ = zone.clamp
+    return {
+      isDeep: () => false,
+      resolve: (x, z, r) => {
+        const q = zone.colliders.resolve(x, z, r)
+        const c = clampZ ? clampZ(q.x, q.z) : q
+        return { x: c.x, z: c.z, hit: q.hit || c.x !== q.x || c.z !== q.z }
+      },
+      sees: (x0, z0, x1, z1) => {
+        const sight = this.churchParts?.sight
+        if (!sight) return true
+        const d = Math.hypot(x1 - x0, z1 - z0)
+        const n = Math.ceil(d / 0.35)
+        for (let i = 1; i < n; i++) {
+          const t = i / n
+          if (sight.resolve(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, 0.1).hit) return false
+        }
+        return true
+      },
+    }
+  }
+  /** What a church hunter perceives: the player where they really stand in the church (or nowhere). */
+  churchPercept(): Percept {
+    const p = this.h.player
+    if (this.zoneId !== 'church') {
+      const d = churchInterior.doors
+      return { x: d.x, z: d.z + 4000, hidden: true, spotId: null, noise: 0, lit: false, ember: false, inDeep: false }
+    }
+    const safe = this.churchSafe()
+    const hidden = this.hiding.hidden || safe
+    return {
+      x: p.x,
+      z: p.z,
+      hidden,
+      spotId: this.hiding.spotId,
+      noise: this.hiding.hidden ? Math.max(this.hiding.noise, this.tellLeft > 0 ? S.tellRadius : 0) : safe ? 0 : p.noiseRadius,
+      lit: this.h.flashlight.battery.on && !hidden,
+      ember: this.h.quest.powers.isActive('coin_ember'),
+      inDeep: false,
+    }
+  }
+  private onChurchEvent(m: Monster, e: MonsterEvent): void {
+    if (e.type === 'caught') this.catchRaw(m, e.how)
+    else if (e.type === 'waypoint' && e.name === 'strike') this.onChurchStrike?.(m.kind)
+    else if (e.type === 'gone') {
+      this.churchViews[m.kind].group.visible = false
+      this.onChurchGone?.(m.kind)
+    } else if (e.type === 'state' && e.to === 'chase') this.h.ui.pulseThreatTick(this.h.audio.panTo(m.x, m.z))
+  }
+  private churchFootsteps(m: Monster, k: MonsterKind, dt: number): void {
+    if (m.speed < 0.3 || !m.visible || this.zoneId !== 'church') {
+      this.churchStride[k] = 0
+      return
+    }
+    const running = m.state === 'chase' || m.speed > 4
+    this.churchStride[k] += m.speed * dt
+    const len = running ? 2.7 : 1.9
+    if (this.churchStride[k] >= len) {
+      this.churchStride[k] -= len
+      this.h.audio.monsterStep(m.x, m.z, k, running)
+    }
+  }
+  /** The next hunter comes through the church doors and walks the aisle to strike the ward. */
+  launchChurchWave(wave: ChurchWave): Monster {
+    const m = this.churchMonsters[wave.kind]
+    m.reset()
+    const door = churchInterior.aisle[0]!
+    const next = wave.route[1] ?? wave.route[0]!
+    m.place(door.x, door.z, Math.atan2(next.x - door.x, next.z - door.z))
+    m.startScript({ route: wave.route, speed: m.profile.patrolSpeed * wave.speedScale, then: 'leave' })
+    this.churchStride[wave.kind] = 0
+    this.h.audio.doorSlam()
+    return m
+  }
+  /** Rescue came (or a retry): every church hunter is gone at once. */
+  clearChurch(): void {
+    for (const k of KINDS) {
+      this.churchMonsters[k].reset()
+      this.churchViews[k].group.visible = false
+      this.churchStride[k] = 0
+    }
+  }
+  /** The Holy Ray draws every hunter of the village to the church: the open village falls quiet. */
+  clearVillage(): void {
+    this.director.reset()
+    this.overhead = null
+    for (const k of KINDS) {
+      this.monsters[k].reset()
+      this.views[k].group.visible = false
+      this.stride[k] = 0
+    }
+  }
+  /** The church hunter currently inside, if any. */
+  get churchAttacker(): Monster | null {
+    for (const k of KINDS) if (this.churchMonsters[k].active) return this.churchMonsters[k]
+    return null
   }
 
   // ---- retry -------------------------------------------------------------------------------
@@ -544,6 +719,7 @@ export class Stealth {
       this.views[k].group.visible = false
       this.stride[k] = 0
     }
+    this.clearChurch()
     this.caught = false
     this.caughtBy = null
     this.pendingCaught = null
@@ -580,6 +756,7 @@ export class Stealth {
     for (const k of KINDS) {
       this.h.world.scene.remove(this.views[k].group)
       this.views[k].dispose()
+      this.churchViews[k].dispose()
     }
   }
 }

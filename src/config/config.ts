@@ -360,4 +360,41 @@ export const CONFIG = {
     stingSeconds: 1.6,
     retryFadeSeconds: 0.7,
   },
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 4 ADDITIONS. The church interior, the hidden booth, the Holy Ray, the call
+  // and the one-by-one church assault. (CONFIG.holyRay, CONFIG.call and
+  // CONFIG.coins.costPerCallAttempt above are the master numbers; these refine them.)
+  // ───────────────────────────────────────────────────────────────────────────
+  church: {
+    /** Interior half extents (x across the nave, z along it) and the roof height. */
+    halfX: 6.5,
+    halfZ: 12.5,
+    ceilY: 8.6,
+    /** Seconds the dial rings out before somebody answers (or nobody does). */
+    dialSeconds: 3.2,
+    /** A connected FRIEND call: the chance that the voice on the line is not quite theirs. */
+    friendWrongVoiceChance: 0.4,
+    /** After a call fails with no gold left, the line hums this long before BAD CALL. */
+    badCallDelaySeconds: 2.6,
+    /** The rescue headlights sweep through the windows this long before the ending card. */
+    headlightSeconds: 3.4,
+    /** Escalation per wave: speed scale added, strikes on the ward, first wave delay. */
+    waveSpeedStep: 0.14,
+    waveMaxSpeedScale: 1.9,
+    firstStrikes: 2,
+    maxStrikes: 5,
+    strikeSeconds: 1.1,
+    /** Order the village monsters come through the doors, then they repeat, faster. */
+    waveOrder: ["lurker", "caretaker", "stalker", "sentinel"],
+    /** The ring inside the church: much steeper than outdoors, so the north wall is unmistakable. */
+    ringRefDistance: 1.6,
+    ringRolloff: 1.5,
+    ringNearRange: 26,
+    /** The confessional light: flicker speed and how dim it may go. */
+    flickerSpeed: 7.5,
+    flickerFloor: 0.25,
+    /** Hiding exposure for the church spots (merged with CONFIG.stealth.exposure). */
+    exposure: { church_confessional: 0.32, church_pew: 0.42, church_tower: 0.28 },
+    hideEye: { confessional: 1.45, pew: 0.62, tower: 2.35 },
+  },
 };

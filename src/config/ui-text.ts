@@ -62,4 +62,8 @@ export const UI_TEXT = {
   threatNear: "Something is near",
   endingHint: "Press Enter or tap Retry",
   stealthHint: "Press E near cover to hide",
+  // Phase 4
+  dialTitle: "Dial",
+  wardLabel: "WARD",
+  rescueLabel: "RESCUE",
 };

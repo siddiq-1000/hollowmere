@@ -111,7 +111,7 @@ export class Hiding {
     this.tellIn = this.nextTell()
     if (airActive) return
     const k = this.kind
-    this.events.push({ type: 'tell', kind: k === 'bed' || k === 'wardrobe' ? 'creak' : 'breath', radius: S.tellRadius })
+    this.events.push({ type: 'tell', kind: k === 'bed' || k === 'wardrobe' || k === 'confessional' || k === 'pew' || k === 'tower' ? 'creak' : 'breath', radius: S.tellRadius })
   }
 
   /** The radius at which a tell is audible this instant (a short window after the tell event). */
@@ -123,7 +123,7 @@ export class Hiding {
 
   /** Chance that a hunter who searches this spot finds you. */
   exposure(spotId: string, airActive: boolean): number {
-    const base = (S.exposure as Record<string, number>)[spotId] ?? 0.3
+    const base = (S.exposure as Record<string, number>)[spotId] ?? (CONFIG.church.exposure as Record<string, number>)[spotId] ?? 0.3
     return Math.min(1, base * (airActive ? S.airExposureScale : 1))
   }
 

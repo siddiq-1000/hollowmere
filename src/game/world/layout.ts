@@ -123,6 +123,8 @@ export const pockets = {
   crypt: { x: 500, z: -500, halfX: 3.6, halfZ: 4.6, floorY: 0, ceilY: 3.2 },
   /** Phase 3: the bedroom above the haunted house (wardrobe and bed). */
   bedroom: { x: -500, z: 500, halfX: 4.2, halfZ: 3.4, floorY: 0, ceilY: 2.8 },
+  /** Phase 4: the church nave (pews, altar, confessional, hidden booth, bell tower stairs). */
+  church: { x: -500, z: -500, halfX: CONFIG.church.halfX, halfZ: CONFIG.church.halfZ, floorY: 0, ceilY: CONFIG.church.ceilY },
 }
 
 // ---- graveyard & church -----------------------------------------------------------------------
@@ -158,8 +160,8 @@ export const clueSpots: Record<string, P2> = {
 // ---- Phase 3: hiding spots, patrol route, threat routes --------------------------------------------
 /** Yaw that makes the camera look along (dx, dz). */
 export const yawToward = (dx: number, dz: number): number => Math.atan2(-dx, -dz)
-export type HideKind = 'reeds' | 'boat' | 'statue' | 'wardrobe' | 'bed' | 'tomb' | 'crypt' | 'hollow' | 'cellar'
-export type HideArea = 'lake' | 'bridge' | 'fountain' | 'house' | 'graveyard'
+export type HideKind = 'reeds' | 'boat' | 'statue' | 'wardrobe' | 'bed' | 'tomb' | 'crypt' | 'hollow' | 'cellar' | 'confessional' | 'pew' | 'tower'
+export type HideArea = 'lake' | 'bridge' | 'fountain' | 'house' | 'graveyard' | 'church'
 export type HideSpotDef = {
   id: string
   kind: HideKind
@@ -176,8 +178,8 @@ export type HideSpotDef = {
   exit: P2 & { yaw: number }
   /** Where a hunter goes to look for you. */
   search: P2
-  /** 'world' or 'bedroom'; null for the sealed pocket rooms that shelter you without a hide key. */
-  zone: 'world' | 'bedroom' | null
+  /** 'world', 'bedroom' or 'church'; null for the sealed pocket rooms that shelter you without a hide key. */
+  zone: 'world' | 'bedroom' | 'church' | null
   /** Hunters only search this spot when it is in the open village. */
   searchable: boolean
   radius: number
@@ -193,6 +195,73 @@ export const bedroom = {
   wardrobe: { x: BR.x - 2.4, z: BR.z - BR.halfZ + 0.5, hx: 0.85, hz: 0.45 },
   bed: { x: BR.x + 2.3, z: BR.z + 0.5, hx: 1.65, hz: 0.85 },
 }
+const CH = pockets.church
+/** Church-pocket local (x east, z south, origin at the nave centre) to pocket coordinates. */
+export const churchAt = (lx: number, lz: number): P2 => ({ x: CH.x + lx, z: CH.z + lz })
+/**
+ * Phase 4: the church interior, in church-pocket coordinates. The nave runs north (the altar and
+ * the confessional) to south (the doors). Pews stand in two blocks either side of the aisle; the
+ * confessional's penitent half has a false back panel, and behind it, between the confessional and
+ * the north wall, is the wooden phone booth.
+ */
+export const churchInterior = {
+  centre: { x: CH.x, z: CH.z },
+  enter: { ...churchAt(0, CH.halfZ - 1.4), yaw: 0 },
+  doors: churchAt(0, CH.halfZ - 0.7),
+  /** Rows of pews (local z of each row) and the two blocks' centre x and half width. */
+  pewRows: [7.6, 5.4, 3.2, 1.0, -1.2, -3.4],
+  pewBlockX: 3.3,
+  pewHalfW: 2.05,
+  pewHalfD: 0.28,
+  altar: { ...churchAt(0, -9.0), hx: 1.6, hz: 0.55 },
+  /** Confessional cabinet: priest half (west, curtain you hide behind) and penitent half (east, with the false panel). */
+  confessional: {
+    x0: -CH.halfX, x1: -2.9, zFront: -9.1, zBack: -10.4,
+    priest: churchAt(-5.6, -9.75),
+    penitent: churchAt(-3.75, -9.75),
+    /** The false back panel, at the back of the penitent half. */
+    panel: churchAt(-3.75, -10.4),
+    /** The flicker of light under the penitent curtain. */
+    curtainGlow: churchAt(-3.75, -9.05),
+  },
+  /** The hidden booth, between the confessional's back and the north wall. */
+  booth: { x0: -CH.halfX, x1: -2.9, z0: -CH.halfZ, z1: -10.4, centre: churchAt(-4.7, -11.45), phone: churchAt(-4.3, -12.15), socket: churchAt(-6.1, -11.45) },
+  /** Where a hunter stands to strike the ward (in front of the penitent curtain). */
+  boothFront: churchAt(-3.75, -8.2),
+  /** The bell tower stairs, climbing north along the east wall. */
+  tower: { x: CH.x + CH.halfX - 0.85, z0: CH.z - CH.halfZ, z1: CH.z - 4.2, foot: churchAt(4.3, -5.0) },
+  /** The ringing phone, in church-pocket coordinates (louder and louder toward the north wall). */
+  phone: { ...churchAt(-4.3, -12.15), y: 1.45 },
+  /** Lancet windows on the east and west walls (local z). */
+  windows: [8.4, 3.6, -1.2, -6.0],
+  /** The Holy Ray comes down through the roof over the booth. */
+  ray: churchAt(-4.7, -11.45),
+  /** The aisle the hunters walk, door first. */
+  aisle: [churchAt(0, CH.halfZ - 1.0), churchAt(0, 6.0), churchAt(0, -5.0), churchAt(-1.6, -7.4)],
+}
+/** True when a church-pocket point is inside the hidden booth. */
+export function inBooth(x: number, z: number): boolean {
+  const b = churchInterior.booth
+  const lx = x - CH.x
+  const lz = z - CH.z
+  return lx > b.x0 + 0.05 && lx < b.x1 - 0.05 && lz > b.z0 + 0.05 && lz < b.z1 - 0.02
+}
+const pewGap = (churchInterior.pewRows[3]! + churchInterior.pewRows[4]!) / 2
+const CI = churchInterior
+export const churchHideSpots: HideSpotDef[] = [
+  {
+    id: 'church_confessional', kind: 'confessional', area: 'church', x: CI.confessional.priest.x, z: CI.confessional.priest.z + 0.15, yaw: yawToward(0, 1), floorY: 0,
+    enter: churchAt(-5.6, -8.3), exit: stalk(CH.x - 5.6, CH.z - 8.2, 0, 1), search: churchAt(-5.6, -8.3), zone: 'church', searchable: false, radius: 1.8,
+  },
+  {
+    id: 'church_pew', kind: 'pew', area: 'church', x: CH.x + CI.pewBlockX - 0.2, z: CH.z + pewGap, yaw: yawToward(-1, 0), floorY: 0,
+    enter: churchAt(1.0, pewGap), exit: stalk(CH.x + 0.8, CH.z + pewGap, -1, 0), search: churchAt(1.0, pewGap), zone: 'church', searchable: false, radius: 1.8,
+  },
+  {
+    id: 'church_tower', kind: 'tower', area: 'church', x: CI.tower.x, z: CH.z - 9.6, yaw: yawToward(-0.7, 1), floorY: 0,
+    enter: CI.tower.foot, exit: stalk(CI.tower.foot.x, CI.tower.foot.z, -0.4, 1), search: CI.tower.foot, zone: 'church', searchable: false, radius: 1.9,
+  },
+]
 export const hideSpots: HideSpotDef[] = [
   {
     id: 'lake_reeds', kind: 'reeds', area: 'lake', x: lake.reeds.x, z: lake.reeds.z, yaw: Math.PI, floorY: null,
@@ -227,6 +296,7 @@ export const hideSpots: HideSpotDef[] = [
       enter: { x: m.x + 1.9, z: m.z }, exit: stalk(m.x + 1.9, m.z + inward * 2.3, 0, inward), search: { x: m.x + 1.9, z: m.z }, zone: 'world', searchable: true, radius: 2.1,
     }
   }),
+  ...churchHideSpots,
 ]
 export const hideSpotById = (id: string): HideSpotDef | undefined => hideSpots.find(h => h.id === id)
 /** The sealed pocket rooms count as sheltered cover: which spot each one is. */
@@ -237,6 +307,7 @@ export const pocketAnchor: Record<string, P2> = {
   crypt: { x: graveyard.cryptDoor.x, z: graveyard.cryptDoor.z },
   cellar: { x: house.hatch.x, z: house.hatch.z },
   bedroom: { x: house.stairs.x, z: house.stairs.z },
+  church: { x: church.door.x, z: church.door.z },
 }
 
 type Poly = ReadonlyArray<P2>

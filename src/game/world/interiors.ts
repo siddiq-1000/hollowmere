@@ -4,7 +4,8 @@ import { STORY } from '../../config/story'
 import type { Zone } from '../player'
 import { Colliders } from './collision'
 import type { BuildCtx } from './kit'
-import { bedroom, house, pockets } from './layout'
+import { buildChurchInterior } from './churchInterior'
+import { bedroom, churchInterior, house, pockets } from './layout'
 import { makeBottleMesh, makeCoinMesh, makeGoldMesh, makeKeyMesh } from './pickups'
 import { makeCobbleTexture } from './textures'
 
@@ -15,7 +16,7 @@ import { makeCobbleTexture } from './textures'
  * The player is teleported in with a fade; each room has its own colliders and floor height.
  */
 export type Pocket = {
-  id: 'cellar' | 'crypt' | 'bedroom'
+  id: 'cellar' | 'crypt' | 'bedroom' | 'church'
   zone: Zone
   /** Where the player appears when entering, and where the exit prompt lives. */
   enter: { x: number; z: number; yaw: number }
@@ -101,7 +102,7 @@ function skeleton(): THREE.Group {
   return g
 }
 
-export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Pocket; crypt: Pocket; bedroom: Pocket } {
+export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Pocket; crypt: Pocket; bedroom: Pocket; church: Pocket } {
   const group = new THREE.Group()
   group.name = 'interiors'
   const rig = ctx.rig
@@ -457,6 +458,17 @@ export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Poc
       { x: B.x - 1.5, y: 2.3, z: B.z + 0.6 },
     ],
   }
+  // ===== CHURCH (Phase 4) ===========================================================================
+  const ch = buildChurchInterior(ctx)
+  group.add(ch.group)
+  rig.parts.church = ch.parts
+  const churchPocket: Pocket = {
+    id: 'church',
+    zone: ch.zone,
+    enter: churchInterior.enter,
+    exitSpot: churchInterior.doors,
+    lights: ch.lights,
+  }
   void house
-  return { group, cellar, crypt, bedroom: bedroomPocket }
+  return { group, cellar, crypt, bedroom: bedroomPocket, church: churchPocket }
 }

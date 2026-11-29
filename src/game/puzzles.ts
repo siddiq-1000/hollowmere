@@ -89,6 +89,15 @@ export class Progress {
     return add
   }
 
+  /** Phase 4: drop `n` gold coins in the booth's slot. False (and nothing spent) if you have too few. */
+  spendGold(n: number): boolean {
+    if (n <= 0) return true
+    if (this.gold < n) return false
+    this.gold -= n
+    this.emit('gold', String(this.gold))
+    return true
+  }
+
   // elemental coins
   giveCoin(id: string): boolean {
     if (!COIN_IDS.includes(id) || this.coins.has(id)) return false

@@ -10,13 +10,15 @@ import { Interactions } from './items'
 import { MapScreen } from './map'
 import { Player, type MoveIntent } from './player'
 import { Quest } from './quest'
+import type { ChurchEndingId } from './church'
+import { Sanctuary } from './sanctuary'
 import { CameraShake } from './shake'
 import { Stealth } from './stealth'
 import { Ui } from './ui'
 import { createWorld, type World } from './world/world'
 import { landmarkRegionAt, waterProximity } from './world/terrain'
 
-export type GameState = 'title' | 'prologue' | 'intro' | 'playing' | 'caught'
+export type GameState = 'title' | 'prologue' | 'intro' | 'playing' | 'caught' | 'ended'
 
 const LM = CONFIG.landmarks
 const IDLE: MoveIntent = { moveX: 0, moveY: 0, run: false }
@@ -47,6 +49,10 @@ export class Game {
   readonly quest: Quest
   /** Hiding, the hunters, the coin-triggered beats and the CAUGHT hand-off (Phase 3). */
   readonly stealth: Stealth
+  /** The church interior, the hidden booth, the Holy Ray, the call and its endings (Phase 4). */
+  readonly sanctuary: Sanctuary
+  /** Which main ending was reached last (null while playing). */
+  endingId: ChurchEndingId | null = null
   readonly loop: GameLoop
   state: GameState = 'title'
   paused = false
@@ -119,6 +125,18 @@ export class Game {
       method: () => this.frame?.method ?? 'keyboard',
     })
     this.stealth.onCaught = by => this.onCaught(by)
+    this.sanctuary = new Sanctuary({
+      world: this.world,
+      player: this.player,
+      quest: this.quest,
+      stealth: this.stealth,
+      ui: this.ui,
+      audio: this.audio,
+      interactions: this.interactions,
+      shake: this.shake,
+      method: () => this.frame?.method ?? 'keyboard',
+    })
+    this.sanctuary.onEnding = id => this.onEnding(id)
     this.ui.onCoinTap(n => this.quest.pressSlot(n))
 
     this.loop = new GameLoop({
@@ -224,17 +242,39 @@ export class Game {
       this.ui.showEnding(STORY.endings.caught, () => this.restart())
     })
   }
+  /** Phase 4: RESCUED, RESCUED BUT NOT ALONE or BAD CALL. Fade to black, then the card with Retry. */
+  private onEnding(id: ChurchEndingId): void {
+    if (this.state !== 'playing') return
+    this.state = 'ended'
+    this.endingId = id
+    this.quest.cancelChain()
+    this.map.close()
+    this.ui.closeLetter()
+    this.ui.hideDial()
+    this.ui.setPrompt(null)
+    this.ui.setHideView(null)
+    this.audio.setMuffle(false)
+    const fade = CONFIG.caught.fadeSeconds + 0.4
+    void this.ui.fade(true, fade)
+    this.later(fade * 1000 + 300, () => {
+      this.controls.unlockPointer()
+      this.endingAt = performance.now()
+      this.ui.showEnding(STORY.endings[id], () => this.restart())
+    })
+  }
   /**
    * Retry after CAUGHT: everything goes back to the first minute of the game (player, stamina, battery,
    * keys, coins, puzzles, hiding, every hunter) in place, with no world rebuild and no new GPU resources.
    */
   restart(): void {
-    if (this.state !== 'caught') return
+    if (this.state !== 'caught' && this.state !== 'ended') return
     for (const t of this.endTimers) clearTimeout(t)
     this.endTimers = []
     this.ui.hideEnding()
     this.stealth.reset()
     this.quest.reset()
+    this.sanctuary.reset()
+    this.endingId = null
     this.flashlight.reset()
     this.map.close()
     this.ui.closeLetter()
@@ -324,7 +364,7 @@ export class Game {
       if (this.paused) this.resume()
       else this.pause()
     }
-    if (this.state === 'caught') {
+    if (this.state === 'caught' || this.state === 'ended') {
       this.intent = IDLE
       if (this.ui.endingVisible && now - this.endingAt > 1200 && (f.skip || f.interact)) this.ui.retryEnding()
       return
@@ -344,6 +384,12 @@ export class Game {
     if (f.map && !this.ui.letterOpen) this.map.toggle()
     else if (f.anyPress && this.map.isOpen && f.skip) this.map.close()
     if (f.flashlight) this.audio.flashlightClick(this.flashlight.toggle())
+    if (this.ui.dialOpen && this.state === 'playing') {
+      // the booth's dial: 1/2 pick, E hangs up (movement still works and walking out closes it)
+      if (f.coinSlot) this.ui.pickDial(f.coinSlot)
+      if (f.interact || f.skip) this.ui.hideDial()
+      return
+    }
     if (f.interact && this.state === 'playing') {
       if (this.stealth.hidden && !this.quest.busy && !this.ui.letterOpen) this.stealth.leave()
       else if (!this.quest.handleInteract()) this.interactions.use()
@@ -422,6 +468,7 @@ export class Game {
       if (this.state === 'playing') {
         this.quest.update(dt)
         this.stealth.update(dt)
+        if (this.state === 'playing') this.sanctuary.update(dt)
       } else if (this.state === 'caught') {
         this.caughtT += dt
         this.stealth.update(dt)
@@ -551,6 +598,7 @@ export class Game {
     this.disposed = true
     for (const t of this.endTimers) clearTimeout(t)
     this.stealth.dispose()
+    this.sanctuary.dispose()
     this.loop.stop()
     this.controls.dispose()
     window.removeEventListener('resize', this.onResize)

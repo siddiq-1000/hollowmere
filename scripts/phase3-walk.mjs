@@ -113,7 +113,7 @@ try {
     wrap('splash', 'splash')
     window.__mem0 = { geo: g.renderer.info.memory.geometries, tex: g.renderer.info.memory.textures, prog: g.renderer.info.programs?.length ?? 0 }
   })
-  const hides = await ev(() => [...window.__hollowmere.interactions.list.keys()].filter(k => k.startsWith('hide-')))
+  const hides = await ev(() => [...window.__hollowmere.interactions.list.keys()].filter(k => k.startsWith('hide-') && !k.startsWith('hide-church')))
   log('hide interactables:', hides.join(', '))
   await check(hides.length === 7, `expected 7 hide spots, got ${hides.length}`)
   const baseShot = await snapshot()

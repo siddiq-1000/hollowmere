@@ -244,3 +244,40 @@ body[data-power='coin_bell'] #vignette { box-shadow: inset 0 0 120px rgba(150, 1
 #ending button:hover, #ending button:focus-visible { background: rgba(160, 30, 24, 0.55); outline: none; border-color: #efe3c8; }
 #ending .end-hint { margin: 6px 0 0; font-size: 12px; letter-spacing: 2px; color: var(--dim); }
 body.is-hidden #prompt { top: 64%; }
+
+/* ---- PHASE 4: church hiding views, booth dial, ward, rescue ---------------------------------- */
+.hv-confessional { background: repeating-linear-gradient(90deg, rgba(14, 8, 5, 0.97) 0 2.2%, rgba(14, 8, 5, 0.55) 2.6% 3.4%, rgba(14, 8, 5, 0.97) 3.8% 6%), linear-gradient(to top, rgba(10, 6, 4, 0.9), transparent 30%); opacity: 0.9; }
+.hv-pew { background: linear-gradient(to bottom, rgba(14, 9, 5, 0.98) 0 22%, transparent 30% 62%, rgba(14, 9, 5, 0.98) 70% 100%); }
+.hv-tower { background: linear-gradient(160deg, rgba(10, 10, 12, 0.98) 0 30%, transparent 46%), repeating-linear-gradient(to top, rgba(16, 14, 12, 0.9) 0 4%, transparent 4.5% 11%); }
+
+#ward-hud, #call-hud { position: absolute; font-family: var(--type); letter-spacing: 2px; pointer-events: none; padding: 6px 14px; border-radius: 2px; max-width: min(340px, 44vw); }
+#ward-hud { left: 24px; bottom: 84px; text-align: left; color: #f6e7b0; font-size: 13px; background: rgba(60, 48, 12, 0.35); border: 1px solid rgba(246, 231, 176, 0.35); text-shadow: 0 0 12px rgba(255, 228, 140, 0.7); }
+#ward-hud .ward-label { display: block; font-size: 10px; letter-spacing: 4px; color: rgba(246, 231, 176, 0.65); }
+#ward-hud.flash { animation: ward-flash 0.6s ease-out; }
+@keyframes ward-flash { 0% { background: rgba(255, 236, 160, 0.75); color: #2a1d02; } 100% { background: rgba(60, 48, 12, 0.35); } }
+#call-hud { right: 24px; top: 96px; text-align: right; color: #efe3c8; font-size: 22px; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(217, 205, 180, 0.3); }
+#call-hud .call-label { display: block; font-size: 10px; letter-spacing: 4px; color: var(--dim); }
+
+#dial { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 44; pointer-events: auto; background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.7)); }
+#dial .dial-card { min-width: min(420px, 88vw); padding: 22px 26px; font-family: var(--type); color: #efe3c8; background: rgba(22, 14, 8, 0.92); border: 1px solid rgba(217, 205, 180, 0.45); box-shadow: 0 0 40px rgba(0, 0, 0, 0.8); text-align: center; }
+#dial .dial-title { font-size: 12px; letter-spacing: 6px; color: var(--dim); margin-bottom: 8px; }
+#dial .dial-prompt { font-size: 17px; margin-bottom: 16px; }
+#dial .dial-options { display: flex; flex-direction: column; gap: 10px; }
+#dial .dial-opt { display: flex; align-items: center; gap: 14px; font-family: var(--type); font-size: 18px; letter-spacing: 2px; padding: 12px 18px; color: #efe3c8; background: rgba(120, 20, 16, 0.3); border: 1px solid rgba(217, 205, 180, 0.4); cursor: pointer; }
+#dial .dial-opt:hover, #dial .dial-opt:focus-visible { background: rgba(160, 30, 24, 0.5); outline: none; }
+#dial .dial-opt kbd { font-family: var(--type); min-width: 26px; padding: 2px 6px; border: 1px solid rgba(217, 205, 180, 0.5); }
+#dial.busy .dial-opt { opacity: 0.4; pointer-events: none; }
+#dial .dial-gold { margin-top: 14px; font-size: 14px; color: #e8c766; }
+#dial .dial-hint { margin-top: 6px; font-size: 11px; letter-spacing: 2px; color: var(--dim); }
+
+#headlights { position: fixed; inset: 0; z-index: 43; pointer-events: none; overflow: hidden; mix-blend-mode: screen; }
+#headlights .beam { position: absolute; top: -20%; width: 34vw; height: 140%; left: -40vw; background: linear-gradient(90deg, transparent, rgba(255, 246, 214, 0.55), transparent); filter: blur(18px); transform: skewX(-14deg); }
+#headlights .b2 { width: 22vw; opacity: 0.7; }
+#headlights.run .b1 { animation: hl-sweep var(--sweep, 3.4s) ease-in-out forwards; }
+#headlights.run .b2 { animation: hl-sweep var(--sweep, 3.4s) ease-in-out 0.35s forwards; }
+@keyframes hl-sweep { 0% { left: -40vw; } 100% { left: 120vw; } }
+
+#ending[data-ending="rescued"] .end-title, #ending[data-ending="rescued_not_alone"] .end-title { color: #e9d8a6; text-shadow: 0 0 24px rgba(255, 236, 170, 0.4); }
+#ending[data-ending="rescued_not_alone"] .end-line { color: #c9a9a2; }
+body.touch #ward-hud { bottom: auto; top: 112px; }
+body.touch #call-hud { top: 84px; }

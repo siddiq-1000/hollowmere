@@ -51,6 +51,12 @@ export class Ui {
   private readonly threatBanner: HTMLElement
   private readonly threatTick: HTMLElement
   private readonly endingEl: HTMLElement
+  private readonly dialEl: HTMLElement
+  private readonly wardHud: HTMLElement
+  private readonly callHud: HTMLElement
+  private readonly headlightEl: HTMLElement
+  private dialPick: ((choice: string) => void) | null = null
+  private headlightToken = 0
   private threatToken = 0
   private tickToken = 0
   private onEndingRetry: (() => void) | null = null
@@ -99,9 +105,15 @@ export class Ui {
         <div id="location"></div>
         <div id="hidden-badge" class="hidden">${UI_TEXT.hiddenLabel}</div>
         <div id="threat-banner"></div>
+        <div id="ward-hud" class="hidden"><span class="ward-label">${UI_TEXT.wardLabel}</span><span class="ward-text"></span></div>
+        <div id="call-hud" class="hidden"><span class="call-label">${UI_TEXT.rescueLabel}</span><span class="call-text"></span></div>
         <div id="threat-tick"><span class="tick-dot"></span><span class="tick-text">${UI_TEXT.threatNear}</span></div>
       </div>
       <div id="bell-ring"></div>
+      <div id="headlights" class="hidden"><div class="beam b1"></div><div class="beam b2"></div></div>
+      <div id="dial" class="hidden" role="dialog" aria-label="${UI_TEXT.dialTitle}">
+        <div class="dial-card"><div class="dial-title">${UI_TEXT.dialTitle}</div><div class="dial-prompt"></div><div class="dial-options"></div><div class="dial-gold"></div><div class="dial-hint"></div></div>
+      </div>
       <div id="fade"></div>
       <div id="ending" class="overlay hidden"><h1 class="end-title"></h1><p class="end-line"></p><button type="button" id="retry"></button><p class="end-hint">${UI_TEXT.endingHint}</p></div>
       <div id="letter" class="overlay hidden"><div class="parchment"><div class="letter-lines"></div><div class="letter-close"></div></div></div>
@@ -143,6 +155,11 @@ export class Ui {
     this.threatBanner = q('#threat-banner')
     this.threatTick = q('#threat-tick')
     this.endingEl = q('#ending')
+    this.dialEl = q('#dial')
+    this.wardHud = q('#ward-hud')
+    this.callHud = q('#call-hud')
+    this.headlightEl = q('#headlights')
+    this.dialEl.addEventListener('pointerdown', e => e.stopPropagation())
     this.slots.forEach(el => {
       el.addEventListener('pointerdown', e => {
         e.stopPropagation()
@@ -573,6 +590,7 @@ export class Ui {
   showEnding(e: { title: string; finalLine: string; retryLabel: string }, onRetry: () => void): void {
     this.endingEl.querySelector('.end-title')!.textContent = e.title
     this.endingEl.querySelector('.end-line')!.textContent = e.finalLine
+    this.endingEl.dataset.ending = (e as { id?: string }).id ?? ''
     const btn = this.endingEl.querySelector<HTMLButtonElement>('#retry')!
     btn.textContent = e.retryLabel
     this.onEndingRetry = onRetry
@@ -597,6 +615,83 @@ export class Ui {
     this.setHideView(null)
     this.clearThreat()
     this.hideEnding()
+  }
+  // ---- Phase 4: the booth, the dial, the ward and the rescue ---------------------------------
+  /** The dial menu inside the booth: one clickable button per option; keys 1/2 pick too. */
+  showDial(prompt: string, options: ReadonlyArray<{ id: string; label: string }>, goldText: string, hint: string, onPick: (id: string) => void): void {
+    this.dialPick = onPick
+    this.dialEl.querySelector('.dial-prompt')!.textContent = prompt
+    const box = this.dialEl.querySelector<HTMLElement>('.dial-options')!
+    box.innerHTML = options.map((o, i) => `<button type="button" class="dial-opt" data-id="${esc(o.id)}"><kbd>${i + 1}</kbd><span>${esc(o.label)}</span></button>`).join('')
+    box.querySelectorAll<HTMLButtonElement>('.dial-opt').forEach(b => {
+      b.onclick = e => {
+        e.stopPropagation()
+        this.dialPick?.(b.dataset.id!)
+      }
+    })
+    this.setDialGold(goldText)
+    this.dialEl.querySelector('.dial-hint')!.textContent = hint
+    this.dialEl.classList.remove('hidden')
+    document.body.classList.add('dial-open')
+  }
+  setDialGold(text: string): void {
+    this.dialEl.querySelector('.dial-gold')!.textContent = text
+  }
+  /** Grey out the options while a call is ringing out. */
+  setDialBusy(busy: boolean): void {
+    this.dialEl.classList.toggle('busy', busy)
+  }
+  /** Pick the n-th (1-based) option, as if clicked. */
+  pickDial(n: number): boolean {
+    if (!this.dialOpen) return false
+    const b = this.dialEl.querySelectorAll<HTMLButtonElement>('.dial-opt')[n - 1]
+    if (!b) return false
+    this.dialPick?.(b.dataset.id!)
+    return true
+  }
+  hideDial(): void {
+    this.dialEl.classList.add('hidden')
+    this.dialEl.classList.remove('busy')
+    document.body.classList.remove('dial-open')
+    this.dialPick = null
+  }
+  get dialOpen(): boolean {
+    return !this.dialEl.classList.contains('hidden')
+  }
+  /** The Elemental Sanctuary Ward status line (null hides it). */
+  setWard(text: string | null, flash = false): void {
+    this.wardHud.classList.toggle('hidden', !text)
+    if (text) this.wardHud.querySelector('.ward-text')!.textContent = text
+    if (flash) {
+      this.wardHud.classList.remove('flash')
+      void this.wardHud.offsetWidth
+      this.wardHud.classList.add('flash')
+    }
+  }
+  /** The rescue countdown (null hides it). */
+  setCallHud(text: string | null): void {
+    this.callHud.classList.toggle('hidden', !text)
+    if (text) this.callHud.querySelector('.call-text')!.textContent = text
+  }
+  /** Headlights sweep across the screen (through the church windows). */
+  headlightSweep(seconds: number): void {
+    const token = ++this.headlightToken
+    this.headlightEl.style.setProperty('--sweep', `${seconds}s`)
+    this.headlightEl.classList.remove('hidden', 'run')
+    void this.headlightEl.offsetWidth
+    this.headlightEl.classList.add('run')
+    setTimeout(() => {
+      if (token === this.headlightToken) this.headlightEl.classList.add('hidden')
+    }, seconds * 1000 + 800)
+  }
+  /** Snap everything Phase 4 shows back to normal (retry). */
+  resetChurchUi(): void {
+    this.hideDial()
+    this.setWard(null)
+    this.setCallHud(null)
+    this.headlightToken++
+    this.headlightEl.classList.add('hidden')
+    this.headlightEl.classList.remove('run')
   }
   // ---- pause ---------------------------------------------------------------------------------
   showPause(onResume: () => void): void {

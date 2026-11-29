@@ -57,6 +57,11 @@ export class AudioEngine {
   unlocked = false
   /** Where the phone is, for the panner. */
   phonePos = { x: CONFIG.landmarks.church.x, y: 1.4, z: CONFIG.landmarks.church.z - 6 }
+  /** Phase 4: the phone stops ringing once somebody has picked it up. */
+  phoneSilenced = false
+  /** Metres over which the ring brightens (170 outdoors; much shorter inside the church). */
+  private phoneNear = 170
+  private readonly phoneHome = { ...this.phonePos }
 
   get ready(): boolean {
     return !!this.ctx && this.ctx.state === 'running'
@@ -313,12 +318,13 @@ export class AudioEngine {
 
     // phone: double ring, then silence; gets brighter and clearer the closer you are
     const d = Math.hypot(s.x - this.phonePos.x, s.z - this.phonePos.z)
-    const near = clamp(1 - d / 170, 0, 1)
+    const near = clamp(1 - d / this.phoneNear, 0, 1)
     this.phone.lowpass.frequency.setTargetAtTime(lerp(380, 7000, near * near), now, 0.2)
     this.ringT = (this.ringT + dt) % S.ringCycleSeconds
     const t = this.ringT
     const ringing = (t < 0.42) || (t > 0.62 && t < 1.04)
-    this.phone.gain.gain.setTargetAtTime(ringing ? S.ringGain * (s.indoors ? 0.7 : 1) : 0, now, 0.01)
+    const ringGain = this.phoneNear < 170 ? S.ringGain * 1.15 : S.ringGain * (s.indoors ? 0.7 : 1)
+    this.phone.gain.gain.setTargetAtTime(ringing && !this.phoneSilenced ? ringGain : 0, now, 0.01)
 
     // heartbeat and breathing
     this.heart = lerp(this.heart, s.heartbeat, 1 - Math.exp(-3 * dt))
@@ -652,6 +658,136 @@ export class AudioEngine {
 
   // ---- Phase 3 cues: hiding and the creatures ------------------------------------------------
 
+  // ---- Phase 4: the church, the booth and the call -----------------------------------------
+  /**
+   * Inside the church the ring comes from the booth behind the confessional, with a much steeper
+   * fall-off so it grows distinctly louder toward the north wall. `null` puts it back outdoors.
+   */
+  setPhoneInterior(pos: { x: number; y: number; z: number } | null): void {
+    const p = pos ?? this.phoneHome
+    this.phonePos = { x: p.x, y: p.y, z: p.z }
+    this.phoneNear = pos ? CONFIG.church.ringNearRange : 170
+    if (!this.phone) return
+    this.phone.panner.refDistance = pos ? CONFIG.church.ringRefDistance : S.ringRefDistance
+    this.phone.panner.rolloffFactor = pos ? CONFIG.church.ringRolloff : S.ringRolloff
+    this.setPhonePosition(p.x, p.y, p.z)
+  }
+  /** How loud the ring is at the listener right now (0..1, the panner's inverse law). For tests and the walkthrough. */
+  phoneLoudnessAt(x: number, z: number): number {
+    const d = Math.hypot(x - this.phonePos.x, z - this.phonePos.z)
+    const ref = this.phoneNear < 170 ? CONFIG.church.ringRefDistance : S.ringRefDistance
+    const roll = this.phoneNear < 170 ? CONFIG.church.ringRolloff : S.ringRolloff
+    return ref / (ref + roll * Math.max(0, d - ref))
+  }
+  /** The five coins blaze and the light gathers: a rising, swelling chord. */
+  holyRayCharge(seconds: number): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 7000)
+    for (const f of [196, 293.7, 392, 587.3]) {
+      const o = ctx.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.setValueAtTime(f * 0.5, t)
+      o.frequency.exponentialRampToValueAtTime(f, t + seconds)
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.exponentialRampToValueAtTime(0.05, t + seconds)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + seconds + 0.6)
+      o.connect(g).connect(dest)
+      o.start(t)
+      o.stop(t + seconds + 0.7)
+    }
+    this.burst(t, seconds, 0.25, 'bandpass', 3000, 0.6, dest, seconds * 0.8)
+  }
+  /** The ray strikes: a deep hit and a bright choir-like chord that rings out. */
+  holyRayStrike(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 9000)
+    this.thump(t, 70, 30, 1.2, 1.2, dest)
+    ;[261.6, 329.6, 392, 523.3, 784].forEach((f, i) => this.tone(f, t + i * 0.02, 4.5, 0.12 / (1 + i * 0.4), dest))
+  }
+  /** A blow on the ward: a dull impact under a glassy shimmer. */
+  wardStrike(pan = 0): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(clamp(pan, -1, 1), 6000)
+    this.thump(t, 110, 40, 0.4, 1.2, dest)
+    this.burst(t, 0.35, 0.5, 'bandpass', 900, 1.4, dest, 0.003)
+    ;[1244, 1661, 2489].forEach((f, i) => this.tone(f, t + 0.01 * i, 0.9, 0.05, dest))
+  }
+  /** The coin drops and the line rings out (one burr). */
+  dialRing(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 3400)
+    for (const f of [400, 450]) {
+      const o = ctx.createOscillator()
+      o.type = 'sine'
+      o.frequency.value = f
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.linearRampToValueAtTime(0.07, t + 0.03)
+      g.gain.setValueAtTime(0.07, t + 0.4)
+      g.gain.linearRampToValueAtTime(0.0001, t + 0.45)
+      g.gain.setValueAtTime(0.0001, t + 0.6)
+      g.gain.linearRampToValueAtTime(0.07, t + 0.63)
+      g.gain.setValueAtTime(0.07, t + 1.0)
+      g.gain.linearRampToValueAtTime(0.0001, t + 1.05)
+      o.connect(g).connect(dest)
+      o.start(t)
+      o.stop(t + 1.1)
+    }
+  }
+  /** The receiver lifted / somebody answers: a click and a hiss of line noise. */
+  callClick(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 4000)
+    this.burst(t, 0.03, 0.6, 'highpass', 2000, 0.7, dest, 0.001)
+    this.burst(t + 0.05, 1.4, 0.08, 'bandpass', 1800, 0.5, dest, 0.2)
+  }
+  /** A dead line: a flat hum. */
+  deadLine(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 2000)
+    this.tone(120, t, 2.4, 0.08, dest)
+    this.tone(180, t, 2.4, 0.04, dest)
+  }
+  /** Rescue: an engine coming up the road, tyres on gravel and a horn. */
+  headlights(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0.3, 1800)
+    const o = ctx.createOscillator()
+    o.type = 'sawtooth'
+    o.frequency.setValueAtTime(42, t)
+    o.frequency.linearRampToValueAtTime(70, t + 2.4)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(0.12, t + 2.0)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2)
+    o.connect(g).connect(dest)
+    o.start(t)
+    o.stop(t + 3.3)
+    this.burst(t + 1.4, 1.6, 0.25, 'lowpass', 900, 0.6, dest, 0.3)
+    for (const dt of [2.5, 2.85]) {
+      ;[370, 440].forEach(f => this.tone(f, t + dt, 0.28, 0.06, dest))
+    }
+  }
+  /** Back to a clean slate for a retry: the phone rings from the church again, outdoors. */
+  resetPhase4(): void {
+    this.phoneSilenced = false
+    this.setPhoneInterior(null)
+  }
   /** Muffled hearing while hiding: the whole mix goes behind a wall of cloth, wood or reeds. */
   setMuffle(on: boolean): void {
     const ctx = this.ctx
