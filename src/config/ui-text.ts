@@ -57,4 +57,9 @@ export const UI_TEXT = {
   promptUse: "Use",
   promptRead: "Read",
   hudBellArrow: "Church",
+  // Phase 3
+  hiddenLabel: "HIDDEN",
+  threatNear: "Something is near",
+  endingHint: "Press Enter or tap Retry",
+  stealthHint: "Press E near cover to hide",
 };

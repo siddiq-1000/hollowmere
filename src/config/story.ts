@@ -337,4 +337,43 @@ export const STORY = {
   churchLines: {
     darkInside: "The dark inside swallows the light. It is not time to go in yet.",
   },
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 3 ADDITIONS. Hiding, monsters and the CAUGHT ending text.
+  // ───────────────────────────────────────────────────────────────────────────
+  hiding: {
+    prompts: {
+      lake_reeds: "Crouch in the tall reeds",
+      lake_boat: "Lie down in the rowboat",
+      fountain_statue: "Hide behind the statue",
+      house_wardrobe: "Hide in the wardrobe",
+      house_bed: "Hide under the bed",
+      graveyard_tomb_a: "Crouch behind the great tombstone",
+      graveyard_tomb_b: "Crouch behind the great tombstone",
+    } as Record<string, string>,
+    leavePrompt: "Come out of hiding",
+    hiddenNote: "Hidden. Keep still and listen.",
+    witnessed: "It saw where you went.",
+    stairsUpPrompt: "Climb the stairs",
+    stairsDownPrompt: "Go back downstairs",
+    houseStairsNote: "The stairs creak under your weight.",
+    upstairsNote: "A bedroom. A wardrobe. A bed with a deep, dark gap beneath it.",
+    foundYou: "He found you.",
+  },
+  monsters: {
+    caretaker: { name: "The Caretaker" },
+    lurker: { name: "The Mire Lurker" },
+    stalker: { name: "The Hollow Stalker" },
+    sentinel: { name: "The Crypt Sentinel" },
+  },
+  /** One beat per Elemental Coin: shown under the warning, and the sound/animation it triggers. */
+  threatBeats: {
+    coin_water: { monster: "lurker", note: "Gravel crunches along the water's edge. Something wet drags itself closer." },
+    coin_earth: { monster: "caretaker", note: "Heavy footsteps thunder across the bridge. Get under the arch." },
+    coin_ember: { monster: "stalker", note: "Branches snap to the east. Something is running at the plaza." },
+    coin_air: { monster: "caretaker", note: "The front door slams. Heavy steps crash up the stairs." },
+    coin_bell: { monster: "sentinel", note: "Iron scrapes on stone. The crypt's guardian is awake among the tombstones." },
+  } as Record<string, { monster: string; note: string }>,
+  caughtLines: {
+    sting: "He kept me here too.",
+  },
 };

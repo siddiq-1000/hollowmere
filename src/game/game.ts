@@ -11,14 +11,22 @@ import { MapScreen } from './map'
 import { Player, type MoveIntent } from './player'
 import { Quest } from './quest'
 import { CameraShake } from './shake'
+import { Stealth } from './stealth'
 import { Ui } from './ui'
 import { createWorld, type World } from './world/world'
 import { landmarkRegionAt, waterProximity } from './world/terrain'
 
-export type GameState = 'title' | 'prologue' | 'intro' | 'playing'
+export type GameState = 'title' | 'prologue' | 'intro' | 'playing' | 'caught'
 
 const LM = CONFIG.landmarks
 const IDLE: MoveIntent = { moveX: 0, moveY: 0, run: false }
+const angleDiff = (a: number, b: number): number => {
+  const t = Math.PI * 2
+  let d = (b - a) % t
+  if (d > Math.PI) d -= t
+  if (d < -Math.PI) d += t
+  return d
+}
 
 /**
  * The whole game: renderer, camera, world, player, flashlight, audio, HUD, map. It owns the state
@@ -37,6 +45,8 @@ export class Game {
   readonly shake = new CameraShake()
   /** Keys, gates, coins, clues, puzzles (Phase 2). */
   readonly quest: Quest
+  /** Hiding, the hunters, the coin-triggered beats and the CAUGHT hand-off (Phase 3). */
+  readonly stealth: Stealth
   readonly loop: GameLoop
   state: GameState = 'title'
   paused = false
@@ -58,6 +68,9 @@ export class Game {
   private lastHeartbeat = 0
   private lastBreath = 0
   private disposed = false
+  private caughtT = 0
+  private endingAt = 0
+  private endTimers: number[] = []
 
   constructor(readonly canvas: HTMLCanvasElement, readonly ui: Ui, readonly uiRoot: HTMLElement) {
     const R = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }))
@@ -95,6 +108,17 @@ export class Game {
       method: () => this.frame?.method ?? 'keyboard',
       teleported: () => this.snapPrev(),
     })
+    this.stealth = new Stealth({
+      world: this.world,
+      player: this.player,
+      flashlight: this.flashlight,
+      audio: this.audio,
+      ui: this.ui,
+      quest: this.quest,
+      interactions: this.interactions,
+      method: () => this.frame?.method ?? 'keyboard',
+    })
+    this.stealth.onCaught = by => this.onCaught(by)
     this.ui.onCoinTap(n => this.quest.pressSlot(n))
 
     this.loop = new GameLoop({
@@ -176,6 +200,63 @@ export class Game {
     this.controls.enabled = true
   }
 
+  // ---- caught / retry ------------------------------------------------------------------------
+  private later(ms: number, fn: () => void): void {
+    this.endTimers.push(window.setTimeout(fn, ms))
+  }
+  /** A hunter got you: sting, lunge, fade to black, then the CAUGHT card with a Retry button. */
+  private onCaught(_by: { x: number; z: number }): void {
+    if (this.state !== 'playing') return
+    const C = CONFIG.caught
+    this.state = 'caught'
+    this.caughtT = 0
+    this.quest.cancelChain()
+    this.map.close()
+    this.ui.closeLetter()
+    this.ui.setPrompt(null)
+    this.ui.setHideView(null)
+    this.audio.setMuffle(false)
+    this.audio.scareSting()
+    this.later(C.lungeSeconds * 700, () => void this.ui.fade(true, C.fadeSeconds))
+    this.later((C.lungeSeconds * 0.7 + C.fadeSeconds) * 1000 + 350, () => {
+      this.controls.unlockPointer()
+      this.endingAt = performance.now()
+      this.ui.showEnding(STORY.endings.caught, () => this.restart())
+    })
+  }
+  /**
+   * Retry after CAUGHT: everything goes back to the first minute of the game (player, stamina, battery,
+   * keys, coins, puzzles, hiding, every hunter) in place, with no world rebuild and no new GPU resources.
+   */
+  restart(): void {
+    if (this.state !== 'caught') return
+    for (const t of this.endTimers) clearTimeout(t)
+    this.endTimers = []
+    this.ui.hideEnding()
+    this.stealth.reset()
+    this.quest.reset()
+    this.flashlight.reset()
+    this.map.close()
+    this.ui.closeLetter()
+    const p = this.player
+    p.stamina = 1
+    p.exhausted = false
+    p.noiseMultiplier = 1
+    const sp = this.world.anchors.spawn
+    p.place(sp.x, sp.z, this.spawnYaw, null)
+    p.pitch = 0
+    this.snapPrev()
+    this.lastHeartbeat = 0
+    this.lastBreath = 0
+    this.region = null
+    this.caughtT = 0
+    this.controls.enabled = false
+    this.ui.setEyelid(0)
+    this.state = 'prologue'
+    this.startIntro()
+    void this.ui.fade(false, CONFIG.caught.retryFadeSeconds)
+    if (!this.controls.touchActive) this.controls.lockPointer()
+  }
   // ---- pause ---------------------------------------------------------------------------------
   private get canPause(): boolean {
     return this.state === 'intro' || this.state === 'playing'
@@ -243,6 +324,11 @@ export class Game {
       if (this.paused) this.resume()
       else this.pause()
     }
+    if (this.state === 'caught') {
+      this.intent = IDLE
+      if (this.ui.endingVisible && now - this.endingAt > 1200 && (f.skip || f.interact)) this.ui.retryEnding()
+      return
+    }
     if (this.paused || !this.canPause) {
       this.intent = IDLE
       return
@@ -253,11 +339,15 @@ export class Game {
     if (!frozen) {
       p.yaw += f.lookYaw
       p.pitch = clamp(p.pitch + f.lookPitch, -CONFIG.player.pitchLimit, CONFIG.player.pitchLimit)
+      if (this.stealth.hidden) this.stealth.clampLook()
     }
     if (f.map && !this.ui.letterOpen) this.map.toggle()
     else if (f.anyPress && this.map.isOpen && f.skip) this.map.close()
     if (f.flashlight) this.audio.flashlightClick(this.flashlight.toggle())
-    if (f.interact && this.state === 'playing' && !this.quest.handleInteract()) this.interactions.use()
+    if (f.interact && this.state === 'playing') {
+      if (this.stealth.hidden && !this.quest.busy && !this.ui.letterOpen) this.stealth.leave()
+      else if (!this.quest.handleInteract()) this.interactions.use()
+    }
     if (f.coinSlot && this.state === 'playing') this.quest.pressSlot(f.coinSlot)
   }
 
@@ -302,8 +392,26 @@ export class Game {
       pitch += I.startPitch * (1 - e)
       roll += Math.sin(this.introT * 2.1) * 0.05 * (1 - e)
     }
-    c.position.set(a.x + (b.x - a.x) * alpha, eye, a.z + (b.z - a.z) * alpha)
-    c.rotation.set(pitch + this.shake.pitch, p.yaw + this.shake.yaw, roll + this.shake.roll)
+    let px = a.x + (b.x - a.x) * alpha
+    let pz = a.z + (b.z - a.z) * alpha
+    let yaw = p.yaw
+    const by = this.state === 'caught' ? this.stealth.caughtBy : null
+    if (by) {
+      // the hunter lunges: snap towards him, rush in a little, dip and shudder
+      const k = smoothstep(0, 1, clamp(this.caughtT / CONFIG.caught.lungeSeconds, 0, 1))
+      const dx = by.x - px
+      const dz = by.z - pz
+      const dist = Math.max(0.01, Math.hypot(dx, dz))
+      yaw += angleDiff(p.yaw, Math.atan2(-dx, -dz)) * k
+      const rush = Math.min(0.55, Math.max(0, dist - 0.7)) * k
+      px += (dx / dist) * rush
+      pz += (dz / dist) * rush
+      pitch += 0.28 * k
+      eye -= 0.22 * k
+      roll += Math.sin(this.caughtT * 41) * 0.05 * k
+    }
+    c.position.set(px, eye, pz)
+    c.rotation.set(pitch + this.shake.pitch, yaw + this.shake.yaw, roll + this.shake.roll)
   }
 
   // ---- render --------------------------------------------------------------------------------
@@ -311,8 +419,14 @@ export class Game {
     if (!this.paused) {
       this.time += dt
       this.tickIntro(dt)
-      if (this.state === 'playing') this.quest.update(dt)
-      this.shake.update(dt, this.state === 'playing' ? Math.max(this.lastHeartbeat, this.player.exhausted ? 0.5 : 0) : 0)
+      if (this.state === 'playing') {
+        this.quest.update(dt)
+        this.stealth.update(dt)
+      } else if (this.state === 'caught') {
+        this.caughtT += dt
+        this.stealth.update(dt)
+      }
+      this.shake.update(dt, this.state === 'playing' || this.state === 'caught' ? Math.max(this.lastHeartbeat, this.player.exhausted ? 0.5 : 0) : 0)
       this.placeCamera(alpha)
       this.world.update(this.time, dt, this.camera.position)
       this.flashlight.update(dt, this.camera)
@@ -357,8 +471,11 @@ export class Game {
     // which interactable (if any) is in reach
     if (this.state === 'playing' && !this.quest.busy && !this.ui.letterOpen) {
       const fw = p.forward
-      this.interactions.update({ x: p.x, z: p.z, fx: fw.x, fz: fw.z }, p.zone?.id ?? 'world')
-      this.ui.setPrompt(this.interactions.prompt())
+      if (this.stealth.hidden) this.ui.setPrompt(this.stealth.leavePrompt())
+      else {
+        this.interactions.update({ x: p.x, z: p.z, fx: fw.x, fz: fw.z }, p.zone?.id ?? 'world')
+        this.ui.setPrompt(this.interactions.prompt())
+      }
     } else {
       this.ui.setPrompt(null)
     }
@@ -380,7 +497,7 @@ export class Game {
     const S = CONFIG.soundscape
     const tired = p.stamina < S.breathStaminaFraction
     this.lastBreath = tired || p.exhausted ? clamp(1 - p.stamina / S.breathStaminaFraction, 0.25, 1) : p.running ? 0.3 : 0
-    this.lastHeartbeat = p.running || p.stamina < 0.7 ? clamp((1 - p.stamina) * 1.1, 0, 1) : 0
+    this.lastHeartbeat = Math.max(p.running || p.stamina < 0.7 ? clamp((1 - p.stamina) * 1.1, 0, 1) : 0, this.state === 'playing' || this.state === 'caught' ? this.stealth.fear : 0)
     this.audio.update(dt, {
       x: this.camera.position.x,
       y: this.camera.position.y,
@@ -432,6 +549,8 @@ export class Game {
 
   dispose(): void {
     this.disposed = true
+    for (const t of this.endTimers) clearTimeout(t)
+    this.stealth.dispose()
     this.loop.stop()
     this.controls.dispose()
     window.removeEventListener('resize', this.onResize)

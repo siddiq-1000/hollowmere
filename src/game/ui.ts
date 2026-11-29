@@ -46,6 +46,14 @@ export class Ui {
   private readonly letterEl: HTMLElement
   private readonly bellArrow: HTMLElement
   private readonly ringEl: HTMLElement
+  private readonly hideView: HTMLElement
+  private readonly hiddenBadge: HTMLElement
+  private readonly threatBanner: HTMLElement
+  private readonly threatTick: HTMLElement
+  private readonly endingEl: HTMLElement
+  private threatToken = 0
+  private tickToken = 0
+  private onEndingRetry: (() => void) | null = null
   private messageToken = 0
   private clueToken = 0
   private letterTimers: number[] = []
@@ -68,7 +76,7 @@ export class Ui {
     root.insertAdjacentHTML(
       'beforeend',
       `
-      <div id="vignette"></div><div id="grain"></div><div id="eyelid"></div>
+      <div id="vignette"></div><div id="hide-view" class="hidden"></div><div id="grain"></div><div id="eyelid"></div>
       <div id="hud" class="hidden">
         <div id="objective"></div>
         <div id="bars">
@@ -89,9 +97,13 @@ export class Ui {
         <div id="bell-arrow" class="hidden"><div class="bell-arrow-shape"></div><div class="bell-arrow-label">${UI_TEXT.hudBellArrow}</div></div>
         <div id="act-card"></div>
         <div id="location"></div>
+        <div id="hidden-badge" class="hidden">${UI_TEXT.hiddenLabel}</div>
+        <div id="threat-banner"></div>
+        <div id="threat-tick"><span class="tick-dot"></span><span class="tick-text">${UI_TEXT.threatNear}</span></div>
       </div>
       <div id="bell-ring"></div>
       <div id="fade"></div>
+      <div id="ending" class="overlay hidden"><h1 class="end-title"></h1><p class="end-line"></p><button type="button" id="retry"></button><p class="end-hint">${UI_TEXT.endingHint}</p></div>
       <div id="letter" class="overlay hidden"><div class="parchment"><div class="letter-lines"></div><div class="letter-close"></div></div></div>
       <div id="title" class="overlay hidden"></div>
       <div id="prologue" class="overlay hidden"></div>
@@ -126,6 +138,11 @@ export class Ui {
     this.letterEl = q('#letter')
     this.bellArrow = q('#bell-arrow')
     this.ringEl = q('#bell-ring')
+    this.hideView = q('#hide-view')
+    this.hiddenBadge = q('#hidden-badge')
+    this.threatBanner = q('#threat-banner')
+    this.threatTick = q('#threat-tick')
+    this.endingEl = q('#ending')
     this.slots.forEach(el => {
       el.addEventListener('pointerdown', e => {
         e.stopPropagation()
@@ -520,6 +537,67 @@ export class Ui {
     this.eyelid.style.setProperty('--open', `${(o * 52).toFixed(2)}%`)
   }
 
+  // ---- Phase 3: hiding, threats and the CAUGHT ending --------------------------------------
+  /** The cover you are peering out of (reeds, boat, statue, wardrobe, bed, tomb, crypt, hollow, cellar), or null. */
+  setHideView(kind: string | null): void {
+    this.hideView.className = kind ? `hv-${kind}` : 'hidden'
+    this.hiddenBadge.classList.toggle('hidden', !kind)
+    document.body.classList.toggle('is-hidden', !!kind)
+  }
+  /** "Something heard the coin awaken": a red banner with the beat's note beneath. */
+  showThreat(title: string, note: string, seconds = CONFIG.threats.warningSeconds): void {
+    const token = ++this.threatToken
+    this.threatBanner.innerHTML = `<b>${esc(title)}</b><span>${esc(note)}</span>`
+    this.threatBanner.classList.add('show')
+    setTimeout(() => {
+      if (token === this.threatToken) this.threatBanner.classList.remove('show')
+    }, seconds * 1000)
+  }
+  clearThreat(): void {
+    this.threatToken++
+    this.threatBanner.classList.remove('show')
+    this.threatTick.classList.remove('pulse')
+  }
+  /** Hollow Iron: a tick on the HUD toward the side the danger is on (-1 left .. 1 right). */
+  pulseThreatTick(pan: number): void {
+    const token = ++this.tickToken
+    this.threatTick.style.setProperty('--x', `${(50 + pan * 32).toFixed(1)}%`)
+    this.threatTick.classList.remove('pulse')
+    void this.threatTick.offsetWidth
+    this.threatTick.classList.add('pulse')
+    setTimeout(() => {
+      if (token === this.tickToken) this.threatTick.classList.remove('pulse')
+    }, 1600)
+  }
+  /** The full-screen ending card in Special Elite with a Retry button; Enter also retries. */
+  showEnding(e: { title: string; finalLine: string; retryLabel: string }, onRetry: () => void): void {
+    this.endingEl.querySelector('.end-title')!.textContent = e.title
+    this.endingEl.querySelector('.end-line')!.textContent = e.finalLine
+    const btn = this.endingEl.querySelector<HTMLButtonElement>('#retry')!
+    btn.textContent = e.retryLabel
+    this.onEndingRetry = onRetry
+    btn.onclick = () => this.onEndingRetry?.()
+    this.endingEl.classList.remove('hidden')
+    this.endingEl.classList.add('in')
+    btn.focus({ preventScroll: true })
+  }
+  hideEnding(): void {
+    this.endingEl.classList.add('hidden')
+    this.endingEl.classList.remove('in')
+    this.onEndingRetry = null
+  }
+  get endingVisible(): boolean {
+    return !this.endingEl.classList.contains('hidden')
+  }
+  retryEnding(): void {
+    this.onEndingRetry?.()
+  }
+  /** Snap everything Phase 3 shows back to normal (retry). */
+  resetStealthUi(): void {
+    this.setHideView(null)
+    this.clearThreat()
+    this.hideEnding()
+  }
   // ---- pause ---------------------------------------------------------------------------------
   showPause(onResume: () => void): void {
     this.pause.classList.remove('hidden')

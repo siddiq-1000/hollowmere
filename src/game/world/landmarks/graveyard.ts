@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { CONFIG } from '../../../config/config'
 import { mulberry32 } from '../../../core/util'
 import { Gate, type GateLeaf } from '../gates'
+import { graveyard as graveyardMonuments0 } from '../layout'
 import { Batch, addFence, boxG, coneG, cylG, gableG, type BuildCtx, type MatKey } from '../kit'
 
 const L = CONFIG.landmarks.graveyard
@@ -106,6 +107,21 @@ export function buildGraveyard(ctx: BuildCtx, mats: Record<MatKey, THREE.Materia
   for (const k of kinds) addInstances(species[k], lists[k], mats.stone, true, true)
   addInstances(moundGeo, mounds, mats.earth, false, false)
 
+  // Phase 3: two great monuments by the east fence. You crouch behind them to hide from the Sentinel.
+  const mon = new Batch()
+  for (const m0 of graveyardMonuments0.monuments) {
+    const lx = m0.x - L.x
+    const lz = m0.z - L.z
+    mon.add('stone', boxG(1.4, 0.35, 3.0, 0x3c3e44, { dark: 0.4, moss: 0.5, seed: 41 }), lx, 0, lz)
+    mon.add('stone', boxG(0.8, 2.7, 2.5, 0x6a6c72, { dark: 0.55, noise: 0.18, moss: 0.4, seed: 42 }), lx, 0.3, lz, 0, 0.05)
+    mon.add('stone', boxG(1.0, 0.25, 2.8, 0x55575d, { dark: 0.3, noise: 0.2, seed: 43 }), lx, 3.0, lz)
+    mon.add('stone', boxG(0.3, 1.1, 0.3, 0x55575d, { dark: 0.4, seed: 44 }), lx - 0.1, 3.25, lz)
+    mon.add('stone', boxG(0.9, 0.28, 0.3, 0x55575d, { dark: 0.4, seed: 45 }), lx - 0.1, 3.85, lz)
+    ctx.colliders.addBox(m0.x, m0.z, 0.65, 1.55)
+  }
+  const monGroup = mon.build(mats)
+  monGroup.position.set(L.x, gy, L.z)
+  out.add(monGroup)
   // Iron fence with an open gate to the west and stone posts; a dead tree inside the yard
   const fence = new Batch()
   const lines = [[{ x: -FX, z: -GATE }, { x: -FX, z: -FZ }, { x: FX, z: -FZ }, { x: FX, z: FZ }, { x: -FX, z: FZ }, { x: -FX, z: GATE }]]

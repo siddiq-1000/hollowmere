@@ -115,6 +115,18 @@ export class Progress {
     this.clues.add(id)
     this.emit('clue', id)
   }
+  /** Retry: back to an empty pocket and no progress (listeners stay wired). */
+  reset(): void {
+    this.keys.clear()
+    this.used.clear()
+    this.coins.clear()
+    this.clues.clear()
+    this.gold = 0
+    this.flags = { chainSolved: false, cryptSolved: false, chestOpened: false, bottleTaken: false, letterRead: false }
+    this.emit('gold')
+    this.emit('key')
+    this.emit('unlock')
+  }
 }
 
 export type MapMark = { id: number | string; place: string; note: string }
@@ -148,6 +160,14 @@ export class CoinPowers {
 
   idForSlot(n: number): string | null {
     return COIN_IDS[n - 1] ?? null
+  }
+  /** Retry: every coin is lost again and every timer is cleared. */
+  reset(): void {
+    for (const s of this.s.values()) {
+      s.owned = false
+      s.active = 0
+      s.cooldown = 0
+    }
   }
 
   give(id: string): void {
@@ -236,6 +256,9 @@ export class ClueBoard {
     private readonly range: Record<string, number> = CONFIG.powers.clueRange,
   ) {}
 
+  reset(): void {
+    this.restored.clear()
+  }
   def(id: string): ClueDef | undefined {
     return this.defs.find(d => d.id === id)
   }
@@ -283,6 +306,13 @@ export class ChainPuzzle {
   cancel(): void {
     this.running = false
   }
+  /** Retry: the boat is out in the water again. */
+  reset(): void {
+    this.pulls = 0
+    this.done = false
+    this.running = false
+    this.t = 0
+  }
   update(dt: number): void {
     if (this.running) this.t += dt
   }
@@ -328,6 +358,11 @@ export class ChimePuzzle {
 
   reset(): void {
     this.pos = 0
+  }
+  /** Retry: the crypt is latched again. */
+  resetAll(): void {
+    this.pos = 0
+    this.solved = false
   }
   /** Strike bell `i` (0 low, 1 mid, 2 high). */
   press(i: number): ChimeResult {

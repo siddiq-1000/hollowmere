@@ -211,3 +211,36 @@ body[data-power='coin_bell'] #vignette { box-shadow: inset 0 0 120px rgba(150, 1
 .map-frame { container-type: inline-size; }
 @media (max-height: 520px) { #subtitle { bottom: 24%; } .controls-list.compact { display: none; } .flicker-title { font-size: 20vh; } }
 @media (prefers-reduced-motion: reduce) { #grain { animation: none; } .flicker-title { animation: none; } }
+
+/* ---------- Phase 3: hiding, threats, CAUGHT ---------- */
+#hide-view { position: absolute; inset: 0; pointer-events: none; z-index: 7; }
+#hide-view.hidden { display: none; }
+#hide-view::before, #hide-view::after { content: ''; position: absolute; }
+.hv-reeds { background: repeating-linear-gradient(90deg, rgba(8, 14, 6, 0.96) 0 1.4%, rgba(8, 14, 6, 0.0) 2.4% 5.5%, rgba(10, 18, 8, 0.8) 6.5% 7.5%, rgba(8, 14, 6, 0.0) 9% 12%), linear-gradient(to top, rgba(4, 8, 4, 0.9), rgba(4, 8, 4, 0) 38%); }
+.hv-boat { background: linear-gradient(to top, rgba(18, 11, 6, 0.96) 0 16%, transparent 32%), linear-gradient(90deg, rgba(14, 9, 5, 0.96) 0 6%, transparent 18% 82%, rgba(14, 9, 5, 0.96) 94% 100%); }
+.hv-statue { background: linear-gradient(90deg, rgba(20, 20, 23, 0.97) 0 38%, rgba(20, 20, 23, 0.55) 44%, transparent 56%); }
+.hv-wardrobe { background: linear-gradient(90deg, rgba(12, 7, 4, 0.98) 0 47.5%, transparent 48.4% 51.6%, rgba(12, 7, 4, 0.98) 52.5% 100%); }
+.hv-bed { background: linear-gradient(to bottom, rgba(10, 6, 5, 0.98) 0 40%, transparent 47% 58%, rgba(10, 6, 5, 0.98) 64% 100%); }
+.hv-tomb { background: linear-gradient(90deg, rgba(18, 18, 21, 0.97) 0 22%, transparent 36% 64%, rgba(18, 18, 21, 0.97) 78% 100%); }
+.hv-crypt, .hv-cellar, .hv-hollow { background: radial-gradient(ellipse at center, transparent 40%, rgba(2, 2, 3, 0.7) 100%); }
+#hidden-badge { position: absolute; left: 50%; bottom: 17%; transform: translateX(-50%); padding: 3px 16px; font-family: var(--type); font-size: 13px; letter-spacing: 6px; color: rgba(200, 220, 200, 0.85); border: 1px solid rgba(200, 220, 200, 0.35); background: rgba(0, 0, 0, 0.45); animation: hbadge 2.4s ease-in-out infinite; }
+#hidden-badge.hidden { display: none; }
+@keyframes hbadge { 50% { opacity: 0.45; } }
+#threat-banner { position: absolute; left: 50%; top: 13%; transform: translateX(-50%); max-width: min(720px, 90vw); text-align: center; font-family: var(--type); opacity: 0; transition: opacity 0.25s; pointer-events: none; text-shadow: 0 2px 10px #000; }
+#threat-banner.show { opacity: 1; }
+#threat-banner b { display: block; font-weight: 400; font-size: clamp(18px, 2.6vw, 28px); letter-spacing: 2px; color: #d13a32; animation: threatflash 0.55s steps(2) 4; }
+#threat-banner span { display: block; margin-top: 6px; font-size: clamp(12px, 1.5vw, 16px); color: #cdbfa5; letter-spacing: 1px; }
+@keyframes threatflash { 50% { opacity: 0.35; } }
+#threat-tick { position: absolute; left: var(--x, 50%); top: 22%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; opacity: 0; pointer-events: none; color: rgba(150, 170, 230, 0.95); font-size: 12px; letter-spacing: 2px; }
+#threat-tick .tick-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid currentColor; box-shadow: 0 0 10px currentColor; }
+#threat-tick.pulse { animation: tick 1.5s ease-out; }
+@keyframes tick { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
+#ending { background: #000; z-index: 46; opacity: 0; transition: opacity 0.9s ease; gap: 14px; }
+#ending.in { opacity: 1; }
+#ending.hidden { display: none; }
+#ending .end-title { margin: 0; font-family: var(--type); font-weight: 400; font-size: clamp(54px, 11vw, 124px); letter-spacing: 0.18em; color: #b3261e; text-shadow: 0 0 24px rgba(179, 38, 30, 0.45); }
+#ending .end-line { margin: 0 0 18px; font-family: var(--type); font-size: clamp(18px, 2.6vw, 28px); letter-spacing: 2px; color: #d9cdb4; }
+#ending button { font-family: var(--type); font-size: 20px; letter-spacing: 4px; padding: 12px 38px; color: #efe3c8; background: rgba(120, 20, 16, 0.35); border: 1px solid rgba(217, 205, 180, 0.5); cursor: pointer; }
+#ending button:hover, #ending button:focus-visible { background: rgba(160, 30, 24, 0.55); outline: none; border-color: #efe3c8; }
+#ending .end-hint { margin: 6px 0 0; font-size: 12px; letter-spacing: 2px; color: var(--dim); }
+body.is-hidden #prompt { top: 64%; }

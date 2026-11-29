@@ -221,6 +221,20 @@ export function buildLake(ctx: BuildCtx, mats: Record<MatKey, THREE.Material>): 
       }
     }
   }
+  // Phase 3: a tall, dense bed of reeds on the west shallows where you can crouch out of sight
+  {
+    const rc = lakeLayout.reeds
+    for (let i = 0; i < 150; i++) {
+      const ang = rnd() * Math.PI * 2
+      const rad = Math.sqrt(rnd()) * 2.7
+      const x = rc.x + Math.cos(ang) * rad
+      const z = rc.z + Math.sin(ang) * rad
+      const h = ctx.heightAt(x, z)
+      if (h < -0.55 || h > 0.4) continue
+      const s = lerp(1.3, 1.9, rnd())
+      reedMats.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.05, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rnd() * 6.28, 0)), new THREE.Vector3(s, s * (1.0 + rnd() * 0.4), s)))
+    }
+  }
   const reeds = new THREE.InstancedMesh(reedGeo, reedMat, reedMats.length)
   reedMats.forEach((mm, i) => reeds.setMatrixAt(i, mm))
   reeds.instanceMatrix.needsUpdate = true

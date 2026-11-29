@@ -279,4 +279,85 @@ export const CONFIG = {
     // clue restoration reach (metres) per coin id
     clueRange: { coin_water: 26, coin_earth: 20, coin_ember: 16, coin_air: 14, coin_bell: 60 },
   },
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 3 ADDITIONS. Hiding, the Caretaker and the other monsters, coin-triggered threats.
+  // (CONFIG.caretaker and CONFIG.audio above are the master numbers; these refine them.)
+  // ───────────────────────────────────────────────────────────────────────────
+  stealth: {
+    enterSeconds: 0.28, // blink while slipping into cover
+    lookYawRange: 1.05, // how far you may turn your head while hidden (radians each way)
+    lookPitchRange: 0.5,
+    muffleHz: 620, // everything outside is heard through this low-pass while hidden
+    muffleSeconds: 0.35,
+    waterEntryNoise: 15, // radius at which stepping into reeds or the boat can be heard
+    tellMinSeconds: 4.5, // while hidden you breathe or the wood creaks every few seconds
+    tellMaxSeconds: 8,
+    tellRadius: 7, // ...and a Caretaker this close hears it (Whispering Wind silences it)
+    witnessRange: 11, // slipping into cover while a hunter sees you is a mistake
+    airExposureScale: 0.45, // Whispering Wind makes a close search much less likely to find you
+    bellWarnRadius: 18, // Hollow Iron chimes when a monster is this close to your cover
+    bellChimeSeconds: 1.5,
+    interactRadius: 2.1,
+    hideEye: { reeds: 0.95, boat: 0.72, statue: 1.12, wardrobe: 1.5, bed: 0.38, tomb: 0.98, crypt: 1.55, hollow: 1.15 },
+    /** Chance that a close search finds someone hiding in each spot. */
+    exposure: {
+      lake_reeds: 0.3,
+      lake_boat: 0.25,
+      bridge_hollow: 0.12,
+      fountain_statue: 0.4,
+      house_wardrobe: 0.3,
+      house_bed: 0.48,
+      graveyard_crypt: 0.18,
+      graveyard_tomb_a: 0.38,
+      graveyard_tomb_b: 0.38,
+      house_cellar: 0.3,
+    },
+  },
+  monsters: {
+    radius: 0.5,
+    catchRadius: 1.2,
+    turnRate: 5.5, // radians per second
+    investigateSpeed: 3.4,
+    searchSpeed: 3.0,
+    viewHalfAngle: 1.2, // field of view of a hunter (radians each side)
+    loseSightSeconds: 1.8,
+    investigateGiveUpSeconds: 14,
+    waterGiveUpSeconds: 2.5,
+    deepWaterHeight: -0.1, // terrain lower than this is deep water for a monster (the player may wade deeper)
+    wadeSpeedScale: 0.7,
+    searchSpotRadius: 18,
+    searchInspectSeconds: 1.8,
+    searchMaxSpots: 3,
+    patrolPauseSeconds: 1.4,
+    emberSightScale: 0.3, // Gleaming Ember: the beam is "masked" and only reaches this fraction of the sight range
+    stuckSeconds: 1.4,
+    arriveRadius: 1.1,
+    /** Per kind: patrol speed, chase speed, sight, close range, body scale. */
+    kinds: {
+      caretaker: { patrolSpeed: 2.2, chaseSpeed: 5.5, sightRange: 18, closeRange: 3.5, scale: 1.0, leash: 0 },
+      lurker: { patrolSpeed: 2.4, chaseSpeed: 4.6, sightRange: 14, closeRange: 3.0, scale: 0.92, leash: 0 },
+      stalker: { patrolSpeed: 3.2, chaseSpeed: 6.0, sightRange: 22, closeRange: 4.0, scale: 0.95, leash: 0 },
+      sentinel: { patrolSpeed: 1.8, chaseSpeed: 4.4, sightRange: 16, closeRange: 3.5, scale: 1.1, leash: 30 },
+    },
+  },
+  threats: {
+    warningSeconds: 4.4,
+    startDelaySeconds: 3.0, // after the warning, the beat begins
+    lurkerLingerSeconds: 20,
+    stalkerLingerSeconds: 14,
+    bridgeTurnWaitSeconds: 2.0,
+    houseUpstairsSeconds: 11, // the Caretaker searches the rooms above
+    houseSearchOpensDoor: true,
+    sentinelPatrolRadius: 13,
+    spawnDistance: { lake: 36, bridge: 30, fountain: 28, house: 26 },
+    footstepRange: 42, // metres at which monster footsteps can be heard
+    breathRange: 12,
+    despawnFarSeconds: 2.5,
+  },
+  caught: {
+    lungeSeconds: 0.75,
+    fadeSeconds: 0.9,
+    stingSeconds: 1.6,
+    retryFadeSeconds: 0.7,
+  },
 };

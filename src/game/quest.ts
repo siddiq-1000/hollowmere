@@ -139,24 +139,24 @@ export class Quest {
 
   // ---- teleports -----------------------------------------------------------------------------
   /** Fade out, run `fn` (which moves the player), fade in. Input is blocked meanwhile. */
-  private async transition(fn: () => void): Promise<void> {
+  async transition(fn: () => void, fadeOut = 0.45, fadeIn = 0.55, holdMs = 140): Promise<void> {
     if (this.busy) return
     this.busy = true
-    await this.ui.fade(true, 0.45)
+    await this.ui.fade(true, fadeOut)
     fn()
     this.h.teleported()
-    await sleep(140)
-    await this.ui.fade(false, 0.55)
+    await sleep(holdMs)
+    await this.ui.fade(false, fadeIn)
     this.busy = false
   }
 
-  private enterPocket(p: Pocket): void {
+  enterPocket(p: Pocket): void {
     this.w.setPocket(p)
     this.h.player.place(p.enter.x, p.enter.z, p.enter.yaw, p.zone)
     this.h.player.pitch = 0
   }
 
-  private leavePocket(x: number, z: number, yaw: number): void {
+  leavePocket(x: number, z: number, yaw: number): void {
     this.w.setPocket(null)
     this.h.player.place(x, z, yaw, null)
     this.h.player.pitch = 0
@@ -409,6 +409,36 @@ export class Quest {
       },
     })
     const chest = rig.parts.cellar.chest
+    // Phase 3: the stairs up to the bedroom (wardrobe and bed), and back down
+    const bedroomPocket = this.w.pockets.bedroom
+    this.h.interactions.register({
+      id: 'house-stairs',
+      x: house.stairs.x,
+      z: house.stairs.z,
+      radius: 1.9,
+      available: () => insideHouse(this.h.player.x, this.h.player.z),
+      prompt: () => this.prompt(STORY.hiding.stairsUpPrompt),
+      onUse: () => {
+        if (this.busy) return
+        this.audio.floorCreak()
+        void this.transition(() => {
+          this.enterPocket(bedroomPocket)
+          this.ui.showToast(STORY.hiding.upstairsNote, 3600)
+        })
+      },
+    })
+    this.h.interactions.register({
+      id: 'bedroom-stairs',
+      x: bedroomPocket.exitSpot.x,
+      z: bedroomPocket.exitSpot.z,
+      radius: 1.7,
+      zone: 'bedroom',
+      prompt: () => this.prompt(STORY.hiding.stairsDownPrompt),
+      onUse: () => {
+        if (this.busy) return
+        void this.transition(() => this.leavePocket(house.stairs.x, house.stairs.z, Math.PI))
+      },
+    })
     this.h.interactions.register({
       id: 'cellar-chest',
       x: chest.x,
@@ -741,6 +771,52 @@ export class Quest {
       return true
     }
     return false
+  }
+
+  /**
+   * Retry after CAUGHT: every puzzle, key, coin, gate, pickup and clue goes back to how the game
+   * began. The world's meshes and the audio graph are reused, so nothing is created or leaked.
+   */
+  reset(): void {
+    this.busy = false
+    this.progress.reset()
+    this.powers.reset()
+    this.board.reset()
+    this.chain.reset()
+    this.chime.resetAll()
+    const { rig } = this.w
+    for (const g of Object.values(rig.gates)) g.setOpen(false, true)
+    for (const p of rig.pickups) p.taken = false
+    for (const c of Object.values(rig.clues)) c.setRestored(false, true)
+    const lakePart = rig.parts.lake
+    lakePart.state.done = false
+    lakePart.setHaul(0)
+    this.haulShown = this.haulTarget = 0
+    rig.parts.cellar.chest.setOpen(false)
+    rig.parts.crypt.niche.setOpen(false)
+    rig.parts.house.hatch.setOpen(false)
+    this.w.setPocket(null)
+    this.w.beacons.show([], false)
+    this.bellPoints = []
+    // fog and screen tints from the Ember and Hollow Iron coins
+    const fog = this.w.scene.fog as { density: number }
+    fog.density = fog.density / this.emberFactor
+    this.emberFactor = 1
+    this.ui.setPower('')
+    this.ui.setBellArrow(null)
+    this.ui.showGauge(false)
+    this.h.map.setRoute(null)
+    this.h.shake.damp = 1
+    this.firstCoinTold = false
+    this.cryptHintShown = false
+    this.tollPlaying = false
+    this.lastChime = -999
+    this.tremorTimer = this.nextTremor()
+    this.dim = 1
+    this.refreshKeys()
+    this.refreshMap()
+    this.ui.setGold(0)
+    for (let i = 1; i <= 5; i++) this.paintSlot(i, true)
   }
 
   /** Debug: the points the last bell pulse lit. */

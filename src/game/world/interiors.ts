@@ -4,7 +4,7 @@ import { STORY } from '../../config/story'
 import type { Zone } from '../player'
 import { Colliders } from './collision'
 import type { BuildCtx } from './kit'
-import { house, pockets } from './layout'
+import { bedroom, house, pockets } from './layout'
 import { makeBottleMesh, makeCoinMesh, makeGoldMesh, makeKeyMesh } from './pickups'
 import { makeCobbleTexture } from './textures'
 
@@ -15,7 +15,7 @@ import { makeCobbleTexture } from './textures'
  * The player is teleported in with a fade; each room has its own colliders and floor height.
  */
 export type Pocket = {
-  id: 'cellar' | 'crypt'
+  id: 'cellar' | 'crypt' | 'bedroom'
   zone: Zone
   /** Where the player appears when entering, and where the exit prompt lives. */
   enter: { x: number; z: number; yaw: number }
@@ -44,13 +44,13 @@ function roomShell(cx: number, cz: number, hx: number, hz: number, h: number, ti
   return g
 }
 
-function makeZone(id: string, cx: number, cz: number, hx: number, hz: number, colliders: Colliders, eye?: number): Zone {
+function makeZone(id: string, cx: number, cz: number, hx: number, hz: number, colliders: Colliders, eye?: number, surface: Zone['surface'] = 'stone'): Zone {
   const m = 0.45
   return {
     id,
     colliders,
     floorY: 0,
-    surface: 'stone',
+    surface,
     eye,
     clamp: (x, z) => ({ x: Math.max(cx - hx + m, Math.min(cx + hx - m, x)), z: Math.max(cz - hz + m, Math.min(cz + hz - m, z)) }),
   }
@@ -101,7 +101,7 @@ function skeleton(): THREE.Group {
   return g
 }
 
-export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Pocket; crypt: Pocket } {
+export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Pocket; crypt: Pocket; bedroom: Pocket } {
   const group = new THREE.Group()
   group.name = 'interiors'
   const rig = ctx.rig
@@ -311,7 +311,9 @@ export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Poc
   slab.position.set(0, 1.15, 0)
   const latch = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.08), std(0x1d1f23, 0.4, 0.8))
   latch.position.set(0, 1.2, 0.16)
-  const latchLamp = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 5), new THREE.MeshBasicMaterial({ color: 0x6a1010 }))
+  const lampRed = new THREE.MeshBasicMaterial({ color: 0x6a1010 })
+  const lampGreen = new THREE.MeshBasicMaterial({ color: 0x3aa860 })
+  const latchLamp = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 5), lampRed)
   latchLamp.position.set(0.3, 1.2, 0.15)
   door.add(slab, latch, latchLamp)
   door.position.set(K.x, 0, K.z - K.halfZ + 1.0)
@@ -331,7 +333,7 @@ export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Poc
     if (nicheT !== target) {
       nicheT += Math.sign(target - nicheT) * Math.min(Math.abs(target - nicheT), dt / 1.6)
       door.position.y = nicheT * 2.2
-      latchLamp.material = nicheState.open ? new THREE.MeshBasicMaterial({ color: 0x3aa860 }) : latchLamp.material
+      latchLamp.material = nicheState.open ? lampGreen : lampRed
     }
     void t
   })
@@ -355,6 +357,106 @@ export function buildInteriors(ctx: BuildCtx): { group: THREE.Group; cellar: Poc
       { x: K.x, y: 2.4, z: K.z - 2.6 },
     ],
   }
+
+  // ===== BEDROOM (Phase 3) ==========================================================================
+  // The room above the haunted house: a tall wardrobe against the north wall, a bed with a skirt
+  // you can crawl under, a candle on a nightstand, and the stairs back down in the south-west corner.
+  const B = pockets.bedroom
+  const bCol = new Colliders()
+  group.add(roomShell(B.x, B.z, B.halfX, B.halfZ, B.ceilY, 0x8a6d4e))
+  const oak = std(0x3a2a1c, 0.9)
+  const oakDark = std(0x241a11, 1)
+  const cloth = std(0x5b4a43, 1)
+  const W0 = bedroom.wardrobe
+  const ward = new THREE.Group()
+  ward.position.set(W0.x, 0, W0.z)
+  const wBody = new THREE.Mesh(new THREE.BoxGeometry(W0.hx * 2, 2.25, W0.hz * 2), oak)
+  wBody.position.y = 1.125
+  const wCrown = new THREE.Mesh(new THREE.BoxGeometry(W0.hx * 2 + 0.16, 0.14, W0.hz * 2 + 0.1), oakDark)
+  wCrown.position.y = 2.3
+  ward.add(wBody, wCrown)
+  for (const sx of [-1, 1]) {
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(W0.hx - 0.06, 2.0, 0.05), oakDark)
+    leaf.position.set(sx * (W0.hx / 2), 1.15, W0.hz + 0.02)
+    leaf.rotation.y = sx * (sx < 0 ? 0.0 : 0.38)
+    ward.add(leaf)
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 5), std(0x9a8a5a, 0.4, 0.6))
+    knob.position.set(sx * 0.08, 1.1, W0.hz + 0.07)
+    ward.add(knob)
+  }
+  group.add(ward)
+  bCol.addBox(W0.x, W0.z, W0.hx, W0.hz)
+  const D0 = bedroom.bed
+  const bed = new THREE.Group()
+  bed.position.set(D0.x, 0, D0.z)
+  const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(D0.hx * 2, 0.12, D0.hz * 2), oakDark)
+  bedFrame.position.y = 0.44
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(D0.hx * 2 - 0.1, 0.2, D0.hz * 2 - 0.1), cloth)
+  mattress.position.y = 0.58
+  const headboard = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.0, D0.hz * 2), oak)
+  headboard.position.set(D0.hx - 0.05, 0.85, 0)
+  const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.6), std(0x74685f, 1))
+  pillow.position.set(D0.hx - 0.4, 0.74, 0)
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(D0.hx * 1.2, 0.05, D0.hz * 2 - 0.02), std(0x3c3430, 1))
+  sheet.position.set(-D0.hx * 0.35, 0.7, 0)
+  sheet.rotation.z = 0.02
+  bed.add(bedFrame, mattress, headboard, pillow, sheet)
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.4, 0.1), oakDark)
+    leg.position.set(sx * (D0.hx - 0.08), 0.2, sz * (D0.hz - 0.08))
+    bed.add(leg)
+  }
+  // a dark valance hanging from the frame: the gloom you hide in
+  for (const sz of [-1, 1]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(D0.hx * 2, 0.36, 0.03), std(0x1b1512, 1))
+    skirt.position.set(0, 0.24, sz * D0.hz)
+    bed.add(skirt)
+  }
+  group.add(bed)
+  bCol.addBox(D0.x, D0.z, D0.hx, D0.hz)
+  // nightstand and candle
+  const nsX = D0.x
+  const nsZ = D0.z - D0.hz - 0.45
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.45), oak)
+  stand.position.set(nsX + 1.0, 0.3, nsZ)
+  const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 6), std(0xcdbf9a, 1))
+  candle.position.set(nsX + 1.0, 0.68, nsZ)
+  const flame = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 5), new THREE.MeshBasicMaterial({ color: 0xffb35a }))
+  flame.position.set(nsX + 1.0, 0.8, nsZ)
+  group.add(stand, candle, flame)
+  bCol.addBox(nsX + 1.0, nsZ, 0.3, 0.23)
+  // boarded window on the east wall, with a sliver of moon
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.3), new THREE.MeshBasicMaterial({ color: 0x1b2430 }))
+  win.position.set(B.x + B.halfX - 0.02, 1.6, B.z - 1.6)
+  win.rotation.y = -Math.PI / 2
+  group.add(win)
+  for (let i = 0; i < 3; i++) {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 1.15), oakDark)
+    plank.position.set(B.x + B.halfX - 0.07, 1.25 + i * 0.32, B.z - 1.6)
+    plank.rotation.x = (i - 1) * 0.12
+    group.add(plank)
+  }
+  // the stairs down, in the south-west corner: a dark well with three steps
+  const wellX = bedroom.stairs.x
+  const wellZ = bedroom.stairs.z
+  const well = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.02, 1.2), new THREE.MeshBasicMaterial({ color: 0x050403 }))
+  well.position.set(wellX - 0.35, 0.03, wellZ)
+  group.add(well)
+  for (let i = 0; i < 3; i++) {
+    const step = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 1.2), oakDark)
+    step.position.set(wellX + 0.1 + i * 0.4, 0.03 - i * 0.0, wellZ)
+    group.add(step)
+  }
+  const bedroomPocket: Pocket = {
+    id: 'bedroom',
+    zone: makeZone('bedroom', B.x, B.z, B.halfX, B.halfZ, bCol, undefined, 'wood'),
+    enter: bedroom.enter,
+    exitSpot: bedroom.stairs,
+    lights: [
+      { x: nsX + 1.0, y: 1.2, z: nsZ + 0.3 },
+      { x: B.x - 1.5, y: 2.3, z: B.z + 0.6 },
+    ],
+  }
   void house
-  return { group, cellar, crypt }
+  return { group, cellar, crypt, bedroom: bedroomPocket }
 }

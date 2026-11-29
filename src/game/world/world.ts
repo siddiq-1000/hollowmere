@@ -142,7 +142,7 @@ export function createWorld() {
     moonLight,
     rig,
     beacons,
-    pockets: { cellar: interiors.cellar, crypt: interiors.crypt },
+    pockets: { cellar: interiors.cellar, crypt: interiors.crypt, bedroom: interiors.bedroom },
     get pocket() {
       return pocket
     },

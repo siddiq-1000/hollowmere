@@ -70,6 +70,12 @@ export class Player {
   noiseMultiplier = 1
   /** Pocket the player is currently in, or null for the open village. */
   zone: Zone | null = null
+  /** Phase 3: true while hiding or caught; movement input is ignored and the player makes no noise. */
+  frozen = false
+  /** Phase 3: eye height above the floor while hiding (null = standing). */
+  eyeOverride: number | null = null
+  /** Phase 3: a fixed floor height (the rowboat sits above deep water); null = the real ground. */
+  floorOverride: number | null = null
   /** Set to the step that just landed during the last `update`, otherwise null. */
   step: StepEvent | null = null
   private stride = 0
@@ -84,10 +90,11 @@ export class Player {
   }
 
   private floor(x: number, z: number): number {
+    if (this.floorOverride !== null) return this.floorOverride
     return this.zone ? this.zone.floorY : this.world.groundY(x, z)
   }
   private get eyeHeight(): number {
-    return this.zone?.eye ?? W.eyeHeight
+    return this.eyeOverride ?? this.zone?.eye ?? W.eyeHeight
   }
   get forward(): { x: number; z: number } {
     return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) }
@@ -106,6 +113,10 @@ export class Player {
 
   update(dt: number, intent: MoveIntent, speedScale = 1): void {
     this.step = null
+    if (this.frozen) {
+      intent = { moveX: 0, moveY: 0, run: false }
+      this.vx = this.vz = 0
+    }
     let mx = intent.moveX
     let my = intent.moveY
     const mag = Math.hypot(mx, my)
@@ -207,6 +218,6 @@ export class Player {
 
     // Noise: what the Caretaker will be able to hear (Phase 3)
     const loud = wading ? 1.35 : 1
-    this.noiseRadius = !this.moving ? 0 : (this.running ? CONFIG.audio.runHearRadius : CONFIG.audio.walkHearRadius) * loud * this.noiseMultiplier
+    this.noiseRadius = !this.moving || this.frozen ? 0 : (this.running ? CONFIG.audio.runHearRadius : CONFIG.audio.walkHearRadius) * loud * this.noiseMultiplier
   }
 }

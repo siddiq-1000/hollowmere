@@ -41,6 +41,13 @@ export class Battery {
   get low(): boolean {
     return this.charge < F.lowBatteryFraction
   }
+  /** Retry: a full battery, light off. */
+  reset(): void {
+    this.charge = 1
+    this.on = false
+    this.blocked = false
+    this.stutter = 0
+  }
 
   get dead(): boolean {
     return this.blocked
@@ -78,6 +85,14 @@ export class Flashlight {
 
   toggle(): boolean {
     return this.battery.toggle()
+  }
+  /** Retry: battery full, light off and dark. */
+  reset(): void {
+    this.battery.reset()
+    this.level = 0
+    this.flickerLeft = 0
+    this.light.intensity = 0
+    this.light.visible = false
   }
 
   setShadowSize(px: number): void {

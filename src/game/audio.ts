@@ -33,6 +33,10 @@ function makeNoise(ctx: Ctx, seconds = 3): AudioBuffer {
 export class AudioEngine {
   ctx: Ctx | null = null
   private master!: GainNode
+  /** Phase 3: lowpass between the master gain and the compressor; closes while hiding. */
+  private muffle!: BiquadFilterNode
+  private monsterBreathNode: { gain: GainNode; pan: StereoPannerNode; lfo: OscillatorNode } | null = null
+  private pose = { x: 0, z: 0, yaw: 0 }
   private noise!: AudioBuffer
   private wind!: { gain: GainNode; filter: BiquadFilterNode; whistle: GainNode }
   private water!: { gain: GainNode }
@@ -77,7 +81,11 @@ export class AudioEngine {
     comp.ratio.value = 4
     this.master = ctx.createGain()
     this.master.gain.value = 0
-    this.master.connect(comp).connect(ctx.destination)
+    this.muffle = ctx.createBiquadFilter()
+    this.muffle.type = 'lowpass'
+    this.muffle.frequency.value = 20000
+    this.muffle.Q.value = 0.5
+    this.master.connect(this.muffle).connect(comp).connect(ctx.destination)
     this.master.gain.linearRampToValueAtTime(S.masterVolume * this.masterVolume, ctx.currentTime + 4)
 
     // ---- wind: two bandpassed noise layers, slow gusts via LFOs
@@ -274,6 +282,9 @@ export class AudioEngine {
     if (!ctx || ctx.state !== 'running') return
     this.clock += dt
     const now = ctx.currentTime
+    this.pose.x = s.x
+    this.pose.z = s.z
+    this.pose.yaw = s.yaw
 
     // listener
     const L = ctx.listener
@@ -639,6 +650,201 @@ export class AudioEngine {
     this.thump(ctx.currentTime, 130, 60, 0.12, 0.35, this.out())
   }
 
+  // ---- Phase 3 cues: hiding and the creatures ------------------------------------------------
+
+  /** Muffled hearing while hiding: the whole mix goes behind a wall of cloth, wood or reeds. */
+  setMuffle(on: boolean): void {
+    const ctx = this.ctx
+    if (!ctx || !this.muffle) return
+    this.muffle.frequency.cancelScheduledValues(ctx.currentTime)
+    this.muffle.frequency.setTargetAtTime(on ? CONFIG.stealth.muffleHz : 20000, ctx.currentTime, CONFIG.stealth.muffleSeconds / 3)
+  }
+  /** Back to a clean slate for a retry: no muffle, no coin mods, creature breath silent. */
+  resetPhase3(): void {
+    this.mods.water = false
+    this.mods.air = false
+    this.mods.waterNear = 0
+    const ctx = this.ctx
+    if (!ctx) return
+    if (this.muffle) {
+      this.muffle.frequency.cancelScheduledValues(ctx.currentTime)
+      this.muffle.frequency.setValueAtTime(20000, ctx.currentTime)
+    }
+    this.monsterBreath(0, 0)
+  }
+  /** Pan (-1..1) and 0..1 nearness of a world point relative to the listener. */
+  private place(x: number, z: number, range: number): { pan: number; near: number; dist: number } {
+    const dx = x - this.pose.x
+    const dz = z - this.pose.z
+    const dist = Math.hypot(dx, dz)
+    const rx = Math.cos(this.pose.yaw)
+    const rz = -Math.sin(this.pose.yaw)
+    const pan = dist > 0.01 ? clamp((dx * rx + dz * rz) / dist, -1, 1) * 0.9 : 0
+    return { pan, near: clamp(1 - dist / range, 0, 1), dist }
+  }
+  /** A heavy creature footstep somewhere in the village, louder and brighter as it nears. */
+  monsterStep(x: number, z: number, kind: string, running: boolean): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const range = CONFIG.threats.footstepRange
+    const p = this.place(x, z, range)
+    if (p.near <= 0.01) return
+    const t = ctx.currentTime + 0.005
+    const v = Math.pow(p.near, 1.4) * (running ? 1.15 : 0.85) * (0.9 + this.rnd() * 0.2)
+    const dest = this.out(p.pan, lerp(380, 3200, p.near))
+    const j = 0.9 + this.rnd() * 0.2
+    this.thump(t, 78 * j, 36, 0.2, 1.1 * v, dest)
+    if (kind === 'lurker') {
+      // wet gravel
+      for (let i = 0; i < 3; i++) this.burst(t + i * 0.03, 0.08, 0.5 * v, 'bandpass', 1800 + this.rnd() * 1800, 1.2, dest, 0.003)
+      this.burst(t, 0.3, 0.35 * v, 'lowpass', 700, 0.6, dest, 0.02)
+    } else if (kind === 'sentinel') {
+      this.burst(t, 0.05, 0.7 * v, 'bandpass', 1500 * j, 1.6, dest, 0.001)
+      this.burst(t + 0.05, 0.3, 0.16 * v, 'bandpass', 700, 3, dest, 0.01)
+    } else if (kind === 'stalker') {
+      this.burst(t, 0.1, 0.5 * v, 'lowpass', 1400, 0.7, dest, 0.006)
+      this.thump(t + 0.02, 140 * j, 60, 0.1, 0.35 * v, dest)
+    } else {
+      this.burst(t, 0.14, 0.55 * v, 'lowpass', 900 * j, 0.7, dest, 0.012)
+      this.burst(t + 0.02, 0.07, 0.28 * v, 'highpass', 3000, 0.7, dest, 0.006)
+    }
+  }
+  /** A continuous raspy breath that follows the nearest creature; call every frame (level 0 = off). */
+  monsterBreath(level: number, pan: number): void {
+    const ctx = this.live()
+    if (!ctx) return
+    if (!this.monsterBreathNode) {
+      const src = this.loop(ctx, 0.8)
+      const band = ctx.createBiquadFilter()
+      band.type = 'bandpass'
+      band.frequency.value = 1500
+      band.Q.value = 1.1
+      const rasp = ctx.createBiquadFilter()
+      rasp.type = 'highpass'
+      rasp.frequency.value = 600
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      const swell = ctx.createGain()
+      swell.gain.value = 0.55
+      const panner = ctx.createStereoPanner()
+      const lfo = ctx.createOscillator()
+      lfo.type = 'sine'
+      lfo.frequency.value = 0.55
+      const depth = ctx.createGain()
+      depth.gain.value = 0.45
+      lfo.connect(depth).connect(swell.gain)
+      lfo.start()
+      src.connect(band).connect(rasp).connect(swell).connect(gain).connect(panner).connect(this.master)
+      this.monsterBreathNode = { gain, pan: panner, lfo }
+    }
+    const n = this.monsterBreathNode
+    const now = ctx.currentTime
+    n.gain.gain.setTargetAtTime(0.36 * level * level, now, 0.15)
+    n.pan.pan.setTargetAtTime(pan, now, 0.15)
+    n.lfo.frequency.setTargetAtTime(0.5 + level * 0.9, now, 0.3)
+  }
+  /** Where a world point lies relative to the listener, for sounds that follow a creature. */
+  panTo(x: number, z: number): number {
+    return this.place(x, z, 100).pan
+  }
+  /** The CAUGHT sting: a dissonant shriek over a hard sub hit. */
+  scareSting(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 9000)
+    this.thump(t, 90, 28, 0.9, 1.4, dest)
+    for (const [f0, f1] of [[880, 410], [932, 433], [1318, 640]] as const) {
+      const o = ctx.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.setValueAtTime(f0, t)
+      o.frequency.exponentialRampToValueAtTime(f1, t + CONFIG.caught.stingSeconds)
+      const g = ctx.createGain()
+      this.env(g, t, 0.01, 0.16, CONFIG.caught.stingSeconds)
+      o.connect(g).connect(dest)
+      o.start(t)
+      o.stop(t + CONFIG.caught.stingSeconds + 0.1)
+    }
+    this.burst(t, 1.2, 0.8, 'bandpass', 2200, 0.8, dest, 0.004)
+  }
+  /** Wading into reeds or water: a splash scaled 0..1 (the Still Water coin passes a small value). */
+  splash(strength = 1): void {
+    const ctx = this.live()
+    if (!ctx || strength <= 0.01) return
+    const t = ctx.currentTime + 0.005
+    const dest = this.out((this.rnd() - 0.5) * 0.3, 5000)
+    this.burst(t, 0.45, 0.6 * strength, 'lowpass', 1600, 0.6, dest, 0.02)
+    this.burst(t + 0.02, 0.25, 0.45 * strength, 'highpass', 2500, 0.8, dest, 0.01)
+    this.thump(t, 300, 120, 0.2, 0.4 * strength, dest)
+  }
+  /** A held breath let go: a soft exhale, or a board shifting. Both are silenced by Whispering Wind. */
+  hideTell(kind: 'breath' | 'creak'): void {
+    if (this.mods.air) return
+    const ctx = this.live()
+    if (!ctx) return
+    if (kind === 'creak') {
+      this.creak()
+      return
+    }
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(0, 3000)
+    this.burst(t, 0.9, 0.22, 'bandpass', 1100, 0.9, dest, 0.25)
+  }
+  /** Hollow Iron: a soft bell off to one side, pointing at the threat (pan -1..1, 0..1 strength). */
+  hollowChime(pan: number, strength = 1): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(clamp(pan, -1, 1), 5000)
+    ;[392, 588, 1176].forEach((f, i) => this.tone(f, t + i * 0.015, 1.7 / (1 + i * 0.5), (0.16 / (1 + i * 0.8)) * strength, dest))
+  }
+  /** The front door of the house, broken open. */
+  doorSlam(): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const p = this.place(CONFIG.landmarks.hauntedHouse.x, CONFIG.landmarks.hauntedHouse.z + 6, 120)
+    const v = 0.35 + p.near * 0.65
+    const dest = this.out(p.pan, lerp(500, 4000, p.near))
+    this.thump(t, 120, 32, 0.5, 1.3 * v, dest)
+    this.burst(t, 0.5, 0.8 * v, 'bandpass', 420, 1.2, dest, 0.002)
+    this.burst(t + 0.04, 0.18, 0.5 * v, 'highpass', 2500, 0.8, dest, 0.001)
+  }
+  /** Thuds from the floor above (the Caretaker pacing upstairs while you hide below, or in the room). */
+  overheadStep(strength = 1): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out((this.rnd() - 0.5) * 0.5, 320)
+    this.thump(t, 70, 34, 0.25, 1.0 * strength, dest)
+    this.burst(t, 0.25, 0.3 * strength, 'lowpass', 400, 0.8, dest, 0.01)
+  }
+  /** The Stalker bursting out of the treeline: a low growl and a rush of air. */
+  stalkerRush(x: number, z: number): void {
+    const ctx = this.live()
+    if (!ctx) return
+    const p = this.place(x, z, 90)
+    if (p.near <= 0.02) return
+    const t = ctx.currentTime + 0.01
+    const dest = this.out(p.pan, lerp(500, 3500, p.near))
+    const o = ctx.createOscillator()
+    o.type = 'sawtooth'
+    o.frequency.setValueAtTime(95, t)
+    o.frequency.exponentialRampToValueAtTime(48, t + 1.4)
+    const wob = ctx.createOscillator()
+    wob.frequency.value = 17
+    const wobG = ctx.createGain()
+    wobG.gain.value = 18
+    wob.connect(wobG).connect(o.frequency)
+    const g = ctx.createGain()
+    this.env(g, t, 0.15, 0.4 * Math.pow(p.near, 0.8), 1.3)
+    o.connect(g).connect(dest)
+    o.start(t)
+    wob.start(t)
+    o.stop(t + 1.5)
+    wob.stop(t + 1.5)
+    this.burst(t, 1.2, 0.5 * p.near, 'bandpass', 700, 0.8, dest, 0.3)
+  }
   private beat(intensity: number): void {
     const ctx = this.ctx!
     const t = ctx.currentTime + 0.01

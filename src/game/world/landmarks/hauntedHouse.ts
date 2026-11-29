@@ -63,6 +63,14 @@ export function buildHauntedHouse(ctx: BuildCtx, mats: Record<MatKey, THREE.Mate
   furn(6.9, -3.7, 2.0, 0.5, 1.1, 0x2d2219, 82)
   furn(-9.1, -1.8, 0.5, 2.0, 1.7, 0x2d2219, 83)
 
+  // Phase 3: a narrow flight of stairs in the back right room, climbing east into the dark above
+  // (the bedroom is its own sealed pocket; the stairs are the way up to it).
+  for (let i = 0; i < 7; i++) {
+    b.add('wood', boxG(0.46, 0.38 * (i + 1), 1.1, 0x2e2318, { dark: 0.5, noise: 0.3, seed: 120 + i }), 4.9 + i * 0.46 + 0.23, floorY, 0.05)
+  }
+  b.add('wood', boxG(3.3, 0.08, 0.08, 0x1f1710, { dark: 0.3 }), 6.55, floorY + 1.6, -0.55, 0, 0, 0.0)
+  ctx.colliders.addBox(L.x + 6.55, L.z + 0.05, 1.7, 0.6)
+
   // Rear wing with its own roof
   const wingX = 6.5
   const wingZ = -D / 2 - 3.1
